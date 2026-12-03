@@ -216,9 +216,15 @@ test('painel: seção mostra esqueleto enquanto carrega', async () => {
 })
 
 test('painel: mapa de calor mostra o gasto de cada dia', async () => {
-  go('/')
-  const mapa = await screen.findByRole('img', { name: /Gastos por dia/ })
-  expect(within(mapa).getByLabelText('20/11: R$ 1.234,56')).toBeInTheDocument()
+  vi.useFakeTimers({ toFake: ['Date'] }) // o lançamento do mock é de 20/11: o painel precisa estar em novembro
+  vi.setSystemTime(new Date('2026-11-25T12:00:00'))
+  try {
+    go('/')
+    const mapa = await screen.findByRole('img', { name: /Gastos por dia/ })
+    expect(within(mapa).getByLabelText('20/11: R$ 1.234,56')).toBeInTheDocument()
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 test('painel: meta batida ganha o selo', async () => {
