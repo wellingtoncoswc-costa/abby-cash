@@ -651,7 +651,7 @@ async def test_aporte_meta(ana, session, parser):
 
 
 async def test_nova_conta_a_pagar(ana, session, parser):
-    from app.domain.bills.models import Bill
+    from app.domain.recurring.models import RecurringItem
 
     parser.add(
         intent(
@@ -663,8 +663,8 @@ async def test_nova_conta_a_pagar(ana, session, parser):
     )
     reply = await ana.say("conta de internet 120 vence dia 10")
     assert reply.startswith("📌 Anotei: Internet · R$ 120,00 · vence 10/12")
-    bill = await session.scalar(select(Bill))
-    assert (bill.amount_cents, bill.due_on, bill.status) == (12_000, date(2026, 12, 10), "open")
+    item = await session.scalar(select(RecurringItem))
+    assert (item.amount_cents, item.starts_on, item.rule) == (12_000, date(2026, 12, 10), None)
     parser.add(intent("nova_conta_a_pagar", amount_cents=12_000, description="Luz"))
     assert (await ana.say("conta de luz 120")).startswith("Para anotar uma conta a pagar preciso")
 

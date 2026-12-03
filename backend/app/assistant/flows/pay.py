@@ -1,5 +1,6 @@
 import difflib
 import re
+from datetime import timedelta
 from uuid import UUID
 
 from sqlalchemy import delete, select
@@ -10,10 +11,12 @@ from app.assistant.intents import ParsedIntent
 from app.assistant.models import ConversationState
 from app.assistant.replies import NO_ACCOUNT, ZERO, options_text
 from app.assistant.turn import Draft, Pay, Turn
+from app.core.dates import add_months
 from app.core.money import format_brl
 from app.core.text import fold
 from app.domain.bills.models import Bill
 from app.domain.payments import pay_bill, pay_invoice
+from app.domain.recurring.checklist import check_item, pending_occurrences
 from app.domain.spaces.models import SpaceMember
 
 
@@ -40,8 +43,8 @@ def mentions(text: str, p: ParsedIntent, description: str) -> bool:
     return any(difflib.get_close_matches(w, words, n=1, cutoff=0.8) for w in said - _GENERIC)
 
 
-async def take_reminded(t: Turn) -> set[UUID]:
-    """Contas do último round de lembretes (24 h, qualquer canal); consome o contexto."""
+async def take_reminded(t: Turn) -> dict[str, list[str]]:
+    """Contexto do último round de lembretes (24 h, qualquer canal); consome o contexto."""
     row = await t.session.scalar(
         delete(ConversationState)
         .where(
@@ -51,7 +54,37 @@ async def take_reminded(t: Turn) -> set[UUID]:
         .returning(ConversationState.data)
     )  # fmt: skip
     await t.session.commit()
-    return {UUID(i) for i in row["last_reminded_bill_ids"]} if row else set()
+    return row or {}
+
+
+async def pay_item(t: Turn, p: ParsedIntent, text: str, data: dict[str, list[str]]) -> str | None:
+    """Conta do checklist citada no texto (ou a única lembrada): só marca como paga, sem
+    lançamento. None = não achou, segue para faturas/parcelas. Com várias do mesmo nome, a mais
+    antiga. # ponytail: janela de 60 dias para trás até o fim do mês"""
+    if "fatura" in fold(text):
+        return None
+    mine = list(
+        await t.session.scalars(
+            select(SpaceMember.space_id).where(SpaceMember.user_id == t.user_id)
+        )
+    )
+    end = add_months(t.today.replace(day=1), 1) - timedelta(days=1)
+    occs = await pending_occurrences(t.session, mine, t.today - timedelta(days=60), end)
+    named = [o for o in occs if mentions(text, p, o.description)]
+    if not named:
+        keys = {tuple(k.split(":")) for k in data.get("last_reminded_items", [])}
+        named = [o for o in occs if (str(o.item_id), str(o.due_on)) in keys]
+        if len(named) != 1:
+            return None
+    o = named[0]
+    chk = await check_item(
+        t.session, actor_id=t.user_id, space_id=o.space_id, item_id=o.item_id, due_on=o.due_on,
+        today=t.today, paid_amount_cents=p.amount_cents,
+    )  # fmt: skip
+    return (
+        f"✅ {o.description} · {format_brl(chk.paid_amount_cents)} · marcada como paga\n"
+        "Sem lançamento: saldo e relatórios não mudam."
+    )
 
 
 async def _go(t: Turn, p: ParsedIntent, bill: Bill, rem: int) -> str:
@@ -68,8 +101,11 @@ async def start(t: Turn, p: ParsedIntent, text: str = "") -> str:
     Lembretes recentes são candidatas, mas uma conta citada no texto sempre vence."""
     if p.amount_cents is not None and p.amount_cents <= 0:
         return ZERO
+    data = await take_reminded(t)
+    if (done := await pay_item(t, p, text, data)) is not None:
+        return done
     items = await pending(t)
-    reminded = await take_reminded(t) if items else set()
+    reminded = {UUID(i) for i in data.get("last_reminded_bill_ids", [])} if items else set()
     named = [i for i in items if mentions(text, p, i[0].description)]
     if reminded and not named:
         items = [i for i in items if i[0].id in reminded] or items
