@@ -3,12 +3,14 @@ from datetime import UTC, date, datetime
 from sqlalchemy import func, select
 
 from app.assistant.models import ConversationState
+from app.domain.accounts.models import Account
 from app.domain.bills.models import Bill
 from app.domain.bills.recurrence import monthly
 from app.domain.recurring.models import RecurringCheck, RecurringItem
 from app.domain.recurring.service import create_item
 from app.domain.transactions.models import Transaction
 from tests.assistant.fakes import intent
+from tests.factories import make_account, make_card
 
 
 async def luz(session, ana, day: int = 26, cents: int = 12_000, **kw) -> RecurringItem:
@@ -39,24 +41,45 @@ async def test_nova_conta_creates_checklist_item_without_bill(ana, session, pars
     assert await count(session, Bill) == 0
 
 
-async def test_paguei_marks_named_item_without_transaction(ana, session, parser):
+async def test_paguei_asks_account_or_card_then_launches_the_expense(ana, session, parser):
+    sp = ana.user.default_space_id
+    await make_account(session, sp, name="Nubank", initial=50_000)
+    await make_card(session, ana.user, sp, name="Visa")
     item = await luz(session, ana)
     parser.add(intent("pagar_conta", description="luz"))
     reply = await ana.say("paguei a luz")
-    assert reply == (
-        "✅ Luz · R$ 120,00 · marcada como paga\nSem lançamento: saldo e relatórios não mudam."
-    )
+    assert reply.startswith("De qual conta ou cartão saiu?")
+    assert "Nubank" in reply and "Cartão Visa" in reply and "Carteira" in reply
+    assert await count(session, Transaction) == 0  # nada grava antes de escolher
+    done = await ana.say("nubank")
+    assert done == "✅ Luz · R$ 120,00 · marcada como paga · Conta Nubank"
+    tx = await session.scalar(select(Transaction))
+    nubank = await session.scalar(select(Account).where(Account.name == "Nubank"))
+    assert (tx.type, tx.amount_cents, tx.account_id) == ("expense", 12_000, nubank.id)
     check = await session.scalar(select(RecurringCheck))
-    assert (check.item_id, check.due_on, check.paid_amount_cents) == (
-        item.id, date(2026, 11, 26), 12_000
+    assert (check.item_id, check.due_on, check.transaction_id) == (
+        item.id, date(2026, 11, 26), tx.id
     )  # fmt: skip
-    assert await count(session, Transaction) == 0
 
 
-async def test_paguei_with_amount_records_that_amount(ana, session, parser):
+async def test_paguei_with_card_hint_buys_on_the_card(ana, session, parser):
+    sp = ana.user.default_space_id
+    await make_account(session, sp, name="Nubank")
+    card = await make_card(session, ana.user, sp, name="Visa")
     await luz(session, ana)
+    parser.add(intent("pagar_conta", description="luz", card_hint="visa"))
+    reply = await ana.say("paguei a luz no visa")
+    assert reply == "✅ Luz · R$ 120,00 · marcada como paga · Cartão Visa"
+    tx = await session.scalar(select(Transaction))
+    assert (tx.card_id, tx.account_id, tx.invoice_id is not None) == (card.id, None, True)
+
+
+async def test_paguei_with_a_single_account_uses_it_and_the_typed_amount(ana, session, parser):
+    await luz(session, ana)  # só a Carteira e nenhum cartão: não há o que perguntar
     parser.add(intent("pagar_conta", description="luz", amount_cents=11_000))
-    assert (await ana.say("paguei a luz 110")).startswith("✅ Luz · R$ 110,00 · marcada")
+    reply = await ana.say("paguei a luz 110")
+    assert reply == "✅ Luz · R$ 110,00 · marcada como paga · Carteira"
+    assert (await session.scalar(select(Transaction))).amount_cents == 11_000
     assert (await session.scalar(select(RecurringCheck))).paid_amount_cents == 11_000
 
 

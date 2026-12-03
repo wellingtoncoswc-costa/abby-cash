@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { api } from '../api/client'
-import type { Checklist, ChecklistRow, ChecklistSection } from '../api/types'
+import type { Card as CardT, Checklist, ChecklistRow, ChecklistSection } from '../api/types'
 import { formatBRL, parseBRL } from '../lib/money'
 import { useSpace } from '../space'
 import { PayForm } from './billing'
-import { Btn, Card, EditBox, Err, Field, Modal, PlusButton, br, centsText, today, useCategories, useGet, useIsOwner, useSend } from '../ui'
+import { Btn, Card, EditBox, Err, Field, Modal, PlusButton, br, centsText, today, useAllAccounts, useCategories, useGet, useIsOwner, useSend } from '../ui'
 
 type Kind = 'expense' | 'income'
 const WORDS: Record<Kind, { tab: string; paid: string; left: string; empty: string; add: string }> = {
@@ -69,20 +69,36 @@ function Row({ r, kind, spaceId, owner }: { r: ChecklistRow; kind: Kind; spaceId
   return r.kind === 'loan' ? <LoanRow r={r} /> : <ItemRow r={r} kind={kind} spaceId={spaceId} owner={owner} />
 }
 
+/** De onde saiu (despesa: conta ou cartão) / onde entrou (receita: só conta). Valor "a:<id>" ou "c:<id>". */
+function SourceSelect({ kind, value, onChange }: { kind: Kind; value: string; onChange: (v: string) => void }) {
+  const accounts = useAllAccounts()
+  const cards = useGet<CardT[]>('/cards')
+  return (
+    <Field label={kind === 'income' ? 'Recebeu em' : 'Pagar com'}>
+      <select required value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">Selecione…</option>
+        <optgroup label="Contas">{accounts.data.map((a) => <option key={a.id} value={`a:${a.id}`}>{accounts.label(a)}</option>)}</optgroup>
+        {kind === 'expense' && (cards.data ?? []).length > 0 && <optgroup label="Cartões">{(cards.data ?? []).map((c) => <option key={c.id} value={`c:${c.id}`}>{c.name}</option>)}</optgroup>}
+      </select>
+    </Field>
+  )
+}
+
 function ItemRow({ r, kind, spaceId, owner }: { r: ChecklistRow; kind: Kind; spaceId: string; owner: boolean }) {
   const [open, setOpen] = useState(false)
   const [amt, setAmt] = useState(centsText(r.amount_cents))
   const [on, setOn] = useState(today())
+  const [src, setSrc] = useState('')
   const base = `/spaces/${spaceId}/recurring/${r.item_id}`
   const cents = parseBRL(amt)
-  const mark = useSend(() => api('PUT', `${base}/checks/${r.due_on}`, { paid_amount_cents: cents ?? undefined, paid_on: on }), () => setOpen(false))
+  const mark = useSend(() => api('PUT', `${base}/checks/${r.due_on}`, { [src.startsWith('c:') ? 'card_id' : 'account_id']: src.slice(2), paid_amount_cents: cents ?? undefined, paid_on: on }), () => setOpen(false))
   const unmark = useSend(() => api('DELETE', `${base}/checks/${r.due_on}`))
   const paid = r.status === 'paid'
   return (
     <li className="py-2">
       <div className="flex items-center gap-3">
         <input type="checkbox" className="size-5" aria-label={`${r.description} ${br(r.due_on)}`} checked={paid} disabled={mark.isPending || unmark.isPending}
-          onChange={() => (paid ? unmark.mutate() : setOpen(!open))} />
+          onChange={() => { if (!paid) setOpen(!open); else if (confirm(`Desmarcar ${r.description}? O lançamento do pagamento será apagado e o saldo volta ao que era.`)) unmark.mutate() }} />
         <span className={`flex-1 ${paid ? 'text-muted-foreground line-through' : ''}`}>
           {r.description}<br />
           <small className={r.status === 'overdue' ? 'text-destructive' : ''}>
@@ -92,13 +108,14 @@ function ItemRow({ r, kind, spaceId, owner }: { r: ChecklistRow; kind: Kind; spa
         <span className="tabular-nums">{formatBRL(paid && r.paid_amount_cents != null ? r.paid_amount_cents : r.amount_cents)}</span>
       </div>
       {open && !paid && (
-        <form className="mt-2 rounded-md bg-muted p-2" onSubmit={(e) => { e.preventDefault(); if (cents) mark.mutate() }}>
+        <form className="mt-2 rounded-md bg-muted p-2" onSubmit={(e) => { e.preventDefault(); if (cents && src) mark.mutate() }}>
+          <SourceSelect kind={kind} value={src} onChange={setSrc} />
           <div className="grid grid-cols-2 gap-2">
             <Field label="Valor (R$)"><input inputMode="decimal" value={amt} onChange={(e) => setAmt(e.target.value)} /></Field>
             <Field label="Data"><input type="date" value={on} onChange={(e) => setOn(e.target.value)} /></Field>
           </div>
           <Err e={mark.error} />
-          <Btn type="submit" disabled={mark.isPending || !cents}>Marcar como pago</Btn>
+          <Btn type="submit" disabled={mark.isPending || !cents || !src}>Marcar como pago</Btn>
         </form>
       )}
       <Err e={unmark.error} />
@@ -137,7 +154,7 @@ function NewEntry({ kind, onDone }: { kind: Kind; onDone: () => void }) {
       {kind === 'expense' && (members.data ?? []).length > 1 && (
         <Field label="Responsável (opcional)"><select value={f.responsible} onChange={(e) => set('responsible', e.target.value)}><option value="">Todos</option>{(members.data ?? []).map((m) => <option key={m.user_id} value={m.user_id}>{m.name}</option>)}</select></Field>
       )}
-      <p className="mb-2 text-sm text-muted-foreground">Só um controle: marcar como pago não mexe em saldo nem em relatórios.</p>
+      <p className="mb-2 text-sm text-muted-foreground">Ao marcar como pago você escolhe de onde saiu o dinheiro (conta ou cartão) e o lançamento é criado.</p>
       <Err e={send.error} />
       <Btn type="submit" disabled={send.isPending || !cents}>Salvar</Btn>
     </form>

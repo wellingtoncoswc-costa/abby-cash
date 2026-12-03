@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 
 from app.domain.bills.recurrence import monthly
+from app.domain.cards.service import invoice_total
 from app.domain.errors import DomainError
 from app.domain.recurring.checklist import (
     check_item,
@@ -12,9 +13,11 @@ from app.domain.recurring.checklist import (
     pending_occurrences,
     uncheck_item,
 )
+from app.domain.recurring.models import RecurringCheck
 from app.domain.recurring.service import create_item
 from app.domain.transactions.models import Transaction
-from tests.factories import make_account, make_family, make_user
+from app.domain.transactions.service import account_balance, delete_transaction
+from tests.factories import category_id, make_account, make_card, make_family, make_user
 
 D = date(2026, 12, 3)
 
@@ -33,17 +36,28 @@ async def _month(session, user, month=date(2026, 12, 1), today=D):
     )
 
 
+def _mark(user, item, acc=None, *, due=date(2026, 12, 10), **kw):
+    """Argumentos de `check_item` para marcar `item` como pago (padrão: na conta `acc`)."""
+    src = {"account_id": acc.id} if acc is not None else {}
+    return dict(
+        actor_id=user.id, space_id=item.space_id, item_id=item.id, due_on=due, today=D,
+        **src, **kw,
+    )  # fmt: skip
+
+
+async def _count(session, model) -> int:
+    return int(await session.scalar(select(func.count()).select_from(model)))
+
+
 async def test_rows_totals_and_status_by_type(session):
     a = await make_user(session, "a@x.com")
+    acc = await make_account(session, a.default_space_id, initial=500_000)
     luz = await _item(session, a)
     await _item(session, a, description="Aluguel", amount_cents=100_000, rule=monthly(1))
     await _item(
         session, a, type="income", description="Salário", amount_cents=500_000, rule=monthly(5)
     )
-    await check_item(
-        session, actor_id=a.id, space_id=a.default_space_id, item_id=luz.id,
-        due_on=date(2026, 12, 10), today=D, paid_amount_cents=11_000,
-    )  # fmt: skip
+    await check_item(session, **_mark(a, luz, acc, paid_amount_cents=11_000))
     out = await _month(session, a)
     exp = out["expense"]
     assert [(r["description"], r["status"]) for r in exp["items"]] == [
@@ -59,15 +73,87 @@ async def test_rows_totals_and_status_by_type(session):
     assert inc["totals"]["expected_cents"] == 500_000 and inc["totals"]["paid_count"] == 0
 
 
-async def test_checking_never_creates_transactions_or_moves_money(session):
+async def test_paying_creates_expense_on_the_chosen_account_and_unpaying_removes_it(session):
     a = await make_user(session, "a@x.com")
-    await make_account(session, a.default_space_id, initial=50_000)
-    luz = await _item(session, a)
-    await check_item(
-        session, actor_id=a.id, space_id=a.default_space_id, item_id=luz.id,
-        due_on=date(2026, 12, 10), today=D,
+    sp = a.default_space_id
+    acc = await make_account(session, sp, initial=100_000)
+    cat = await category_id(session, sp, "Contas da casa")
+    luz = await _item(session, a, category_id=cat)
+    chk = await check_item(session, **_mark(a, luz, acc, paid_amount_cents=11_000))
+    tx = await session.get(Transaction, chk.transaction_id)
+    assert (tx.type, tx.amount_cents, tx.account_id, tx.category_id) == (
+        "expense", 11_000, acc.id, cat
     )  # fmt: skip
-    assert await session.scalar(select(func.count()).select_from(Transaction)) == 0
+    assert (tx.occurred_on, tx.description, tx.space_id) == (D, "Luz", sp)
+    assert await account_balance(session, acc.id) == 89_000
+    await uncheck_item(
+        session, actor_id=a.id, space_id=sp, item_id=luz.id, due_on=date(2026, 12, 10)
+    )
+    assert await _count(session, Transaction) == 0 and await _count(session, RecurringCheck) == 0
+    assert await account_balance(session, acc.id) == 100_000
+
+
+async def test_paying_with_a_card_creates_a_purchase_on_the_invoice(session):
+    a = await make_user(session, "a@x.com")
+    sp = a.default_space_id
+    card = await make_card(session, a, sp)
+    luz = await _item(session, a)
+    chk = await check_item(
+        session, **_mark(a, luz, None, card_id=card.id, paid_on=date(2026, 12, 3))
+    )  # fmt: skip
+    tx = await session.get(Transaction, chk.transaction_id)
+    assert (tx.type, tx.card_id, tx.account_id, tx.amount_cents) == (
+        "expense",
+        card.id,
+        None,
+        12_000,
+    )
+    assert tx.invoice_id is not None and await invoice_total(session, tx.invoice_id) == 12_000
+    await uncheck_item(
+        session, actor_id=a.id, space_id=sp, item_id=luz.id, due_on=date(2026, 12, 10)
+    )
+    assert await invoice_total(session, tx.invoice_id) == 0  # a compra saiu da fatura
+
+
+async def test_income_is_received_into_an_account_only(session):
+    a = await make_user(session, "a@x.com")
+    acc = await make_account(session, a.default_space_id, initial=10_000)
+    card = await make_card(session, a, a.default_space_id)
+    sal = await _item(
+        session, a, type="income", description="Salário", amount_cents=500_000, rule=monthly(5)
+    )
+    with pytest.raises(DomainError, match="invalid_payment_source"):
+        await check_item(session, **_mark(a, sal, None, due=date(2026, 12, 5), card_id=card.id))
+    chk = await check_item(session, **_mark(a, sal, acc, due=date(2026, 12, 5)))
+    tx = await session.get(Transaction, chk.transaction_id)
+    assert (tx.type, tx.account_id, tx.amount_cents) == ("income", acc.id, 500_000)
+    assert await account_balance(session, acc.id) == 510_000
+
+
+async def test_source_is_required_and_exclusive(session):
+    a = await make_user(session, "a@x.com")
+    acc = await make_account(session, a.default_space_id)
+    card = await make_card(session, a, a.default_space_id)
+    luz = await _item(session, a)
+    with pytest.raises(DomainError, match="source_account_required"):
+        await check_item(session, **_mark(a, luz, None))
+    with pytest.raises(DomainError, match="invalid_payment_source"):
+        await check_item(session, **_mark(a, luz, acc, card_id=card.id))
+    assert await _count(session, RecurringCheck) == 0 and await _count(session, Transaction) == 0
+
+
+async def test_paying_again_replaces_the_entry_and_deleting_it_reopens_the_bill(session):
+    a = await make_user(session, "a@x.com")
+    acc = await make_account(session, a.default_space_id, initial=100_000)
+    luz = await _item(session, a)
+    await check_item(session, **_mark(a, luz, acc))
+    c = await check_item(session, **_mark(a, luz, acc, paid_amount_cents=9_000))
+    assert await _count(session, Transaction) == 1 and await _count(session, RecurringCheck) == 1
+    assert (c.paid_amount_cents, await account_balance(session, acc.id)) == (9_000, 91_000)
+    await delete_transaction(session, actor_id=a.id, tx_id=c.transaction_id)  # apagou no extrato
+    out = (await _month(session, a))["expense"]
+    assert out["items"][0]["status"] == "pending" and out["totals"]["paid_count"] == 0
+    assert await _count(session, RecurringCheck) == 0
 
 
 async def test_bounds_single_occurrence_and_pause(session):
@@ -83,58 +169,36 @@ async def test_bounds_single_occurrence_and_pause(session):
     assert [r["description"] for r in nov["expense"]["items"]] == ["Encerrada"]
 
 
-async def test_check_is_idempotent_uncheck_and_default_values(session):
-    a = await make_user(session, "a@x.com")
-    luz = await _item(session, a)
-    args = dict(
-        actor_id=a.id, space_id=a.default_space_id, item_id=luz.id, due_on=date(2026, 12, 10)
-    )
-    c = await check_item(session, **args, today=D)
-    assert (c.paid_amount_cents, c.paid_on) == (12_000, D)  # padrão: valor previsto, hoje
-    c = await check_item(
-        session, **args, today=D, paid_amount_cents=9_000, paid_on=date(2026, 12, 2)
-    )
-    assert (c.paid_amount_cents, c.paid_on) == (9_000, date(2026, 12, 2))  # atualiza, sem duplicar
-    assert (await _month(session, a))["expense"]["totals"]["paid_cents"] == 9_000
-    await uncheck_item(session, **args)
-    out = (await _month(session, a))["expense"]
-    assert out["items"][0]["status"] == "pending" and out["totals"]["paid_count"] == 0
-
-
 async def test_invalid_occurrence_amount_and_access(session):
     a = await make_user(session, "a@x.com")
     b = await make_user(session, "b@x.com")
     c = await make_user(session, "c@x.com")
+    acc = await make_account(session, a.default_space_id)
     luz = await _item(session, a)
-    base = dict(actor_id=a.id, space_id=a.default_space_id, item_id=luz.id, today=D)
     with pytest.raises(DomainError, match="invalid_occurrence"):
-        await check_item(session, **base, due_on=date(2026, 12, 11))  # não é dia 10
+        await check_item(session, **_mark(a, luz, acc, due=date(2026, 12, 11)))  # não é dia 10
     with pytest.raises(DomainError, match="invalid_occurrence"):
-        await check_item(session, **base, due_on=date(2026, 10, 10))  # antes do início
+        await check_item(session, **_mark(a, luz, acc, due=date(2026, 10, 10)))  # antes do início
     with pytest.raises(DomainError, match="invalid_amount"):
-        await check_item(session, **base, due_on=date(2026, 12, 10), paid_amount_cents=0)
+        await check_item(session, **_mark(a, luz, acc, paid_amount_cents=0))
     with pytest.raises(HTTPException):  # não-membro
-        await check_item(
-            session, actor_id=c.id, space_id=a.default_space_id, item_id=luz.id,
-            due_on=date(2026, 12, 10), today=D,
-        )  # fmt: skip
+        await check_item(session, **_mark(c, luz, acc))
     fam = await make_family(session, a, b)
+    mine_b = await make_account(session, b.default_space_id)
     shared = await _item(session, a, space_id=fam.id)
-    ok = await check_item(  # membro que não é dono pode marcar
-        session, actor_id=b.id, space_id=fam.id, item_id=shared.id,
-        due_on=date(2026, 12, 10), today=D,
-    )  # fmt: skip
+    ok = await check_item(session, **_mark(b, shared, mine_b))  # membro paga com a conta dele
     assert ok.checked_by == b.id
+    tx = await session.get(Transaction, ok.transaction_id)
+    assert (tx.space_id, tx.account_id) == (fam.id, mine_b.id)  # no orçamento da família
+    assert await _count(session, Transaction) == 1
 
 
 async def test_pending_occurrences_skips_checked_and_filters_type(session):
     a = await make_user(session, "a@x.com")
+    acc = await make_account(session, a.default_space_id)
     luz = await _item(session, a)
     await _item(session, a, description="Salário", type="income")
-    await check_item(
-        session, actor_id=a.id, space_id=a.default_space_id, item_id=luz.id,
-        due_on=date(2026, 11, 10), today=D,
-    )  # fmt: skip
+    await check_item(session, **_mark(a, luz, acc, due=date(2026, 11, 10)))
     got = await pending_occurrences(
         session, [a.default_space_id], date(2026, 11, 1), date(2026, 12, 31)
     )

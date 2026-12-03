@@ -1,5 +1,7 @@
 # Contas a pagar/receber como checklist mensal
 
+> **Revisão (2026-12-03, tarde):** a decisão "marcar como pago não cria lançamento" foi **revertida** a pedido do dono. Agora pagar exige a origem (`account_id` ou `card_id`; receita só conta), cria o lançamento (`recurring_checks.transaction_id`) e desmarcar/apagar o lançamento reabre a conta. O chat pergunta "De qual conta ou cartão saiu?". Fatura e parcelas de financiamento seguem como antes. As seções abaixo que dizem "sem lançamento" valem só para o desenho original.
+
 ## Objetivo
 Contas a pagar e a receber viram um controle paralelo, em formato de checklist por mês, com dashboard próprio. Marcar como pago **não cria lançamento**: saldo, extrato, tetos, cartões e relatórios de gastos não são tocados.
 

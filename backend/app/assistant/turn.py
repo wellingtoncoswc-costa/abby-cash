@@ -27,6 +27,8 @@ class Draft(BaseModel):
     payment: Pay | None = None  # origem (pagamento, aporte, transferência)
     to: Pay | None = None  # destino da transferência
     bill_id: UUID | None = None
+    item_id: UUID | None = None  # conta do checklist (com due_on): paga e lança
+    due_on: date | None = None
     category_id: UUID | None = None  # escolhida na pergunta "Qual a categoria?"
     options: list[Pay] = []
     warn: str | None = None

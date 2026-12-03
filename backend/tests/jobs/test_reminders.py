@@ -9,7 +9,7 @@ from app.domain.bills.models import Bill, BillReminderSent
 from app.domain.bills.recurrence import monthly
 from app.jobs.bills import send_bill_reminders
 from tests.assistant.fakes import FakeAdapter
-from tests.factories import make_bill, make_family, make_link, make_user
+from tests.factories import make_account, make_bill, make_family, make_link, make_user
 
 
 @pytest.fixture
@@ -127,9 +127,10 @@ async def test_checklist_item_reminders_once_per_kind_and_paid_is_silent(session
     luz = await new("Conta de luz", 12_000)
     pago = await new("Água", 5_000)
     await new("Salário", 900_000, "income")  # receita não gera lembrete
+    acc = await make_account(session, ana.default_space_id)
     await check_item(
         session, actor_id=ana.id, space_id=ana.default_space_id, item_id=pago.id,
-        due_on=date(2026, 11, 26), today=date(2026, 11, 25),
+        due_on=date(2026, 11, 26), today=date(2026, 11, 25), account_id=acc.id,
     )  # fmt: skip
     await send_bill_reminders({}, now=at(25, 13))  # véspera, depois das 09:00
     await send_bill_reminders({}, now=at(25, 14))  # outro ciclo: sem repetir

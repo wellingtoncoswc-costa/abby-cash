@@ -608,20 +608,56 @@ test('contas a pagar: checklist do mês com dashboard de previsto, pago e falta'
   expect(screen.getByText('0 de 1 pagos')).toBeInTheDocument()
 })
 
-test('contas a pagar: marcar como paga chama a API sem conta de origem', async () => {
+test('contas a pagar: marcar como paga pergunta de onde saiu, com contas e cartões', async () => {
   go('/contas')
   await userEvent.click(await screen.findByRole('checkbox', { name: /Aluguel/ }))
-  expect(screen.queryByText(/Sai de|Entra em|Pagar com a conta/)).not.toBeInTheDocument()
-  await userEvent.click(await screen.findByRole('button', { name: 'Marcar como pago' }))
+  const sel = await screen.findByLabelText('Pagar com')
+  const opcoes = within(sel).getAllByRole('option').map((o) => o.textContent)
+  expect(opcoes).toEqual(expect.arrayContaining(['Nubank', 'Visa']))
+  const confirmar = screen.getByRole('button', { name: 'Marcar como pago' })
+  expect(confirmar).toBeDisabled() // a origem é obrigatória
+  await userEvent.selectOptions(sel, 'a:a1')
+  expect(confirmar).toBeEnabled()
+  await userEvent.click(confirmar)
   await waitFor(() => expect(calls.some(([u, i]) => u === `/spaces/${SP}/recurring/r1/checks/2026-12-05` && i.method === 'PUT')).toBe(true))
   const put = calls.find(([u, i]) => u.endsWith('/r1/checks/2026-12-05') && i.method === 'PUT')!
-  expect(JSON.parse(put[1].body as string)).toMatchObject({ paid_amount_cents: 150000 })
-  expect(put[1].body as string).not.toContain('account_id')
+  expect(JSON.parse(put[1].body as string)).toMatchObject({ account_id: 'a1', paid_amount_cents: 150000 })
 })
 
-test('contas a pagar: desmarcar uma conta paga chama DELETE', async () => {
+test('contas a pagar: pagar no cartão envia card_id', async () => {
+  go('/contas')
+  await userEvent.click(await screen.findByRole('checkbox', { name: /Aluguel/ }))
+  await userEvent.selectOptions(await screen.findByLabelText('Pagar com'), 'c:k1')
+  await userEvent.click(screen.getByRole('button', { name: 'Marcar como pago' }))
+  await waitFor(() => expect(calls.some(([u, i]) => u.endsWith('/r1/checks/2026-12-05') && i.method === 'PUT')).toBe(true))
+  const put = calls.find(([u, i]) => u.endsWith('/r1/checks/2026-12-05') && i.method === 'PUT')!
+  const body = JSON.parse(put[1].body as string)
+  expect(body.card_id).toBe('k1')
+  expect(body.account_id).toBeUndefined()
+})
+
+test('contas a receber: pergunta onde entrou e só oferece contas', async () => {
+  routes[`/spaces/${SP}/recurring/r3/checks/2026-12-05`] = () => J({ item_id: 'r3', due_on: '2026-12-05', paid_amount_cents: 500000, paid_on: '2026-12-03' })
+  go('/contas')
+  await userEvent.click(await screen.findByRole('tab', { name: 'A receber' }))
+  await userEvent.click(await screen.findByRole('checkbox', { name: /Salário/ }))
+  const sel = await screen.findByLabelText('Recebeu em')
+  const opcoes = within(sel).getAllByRole('option').map((o) => o.textContent)
+  expect(opcoes).toContain('Nubank')
+  expect(opcoes).not.toContain('Visa') // cartão não recebe
+  await userEvent.selectOptions(sel, 'a:a1')
+  await userEvent.click(screen.getByRole('button', { name: 'Marcar como pago' }))
+  await waitFor(() => expect(calls.some(([u, i]) => u.endsWith('/r3/checks/2026-12-05') && i.method === 'PUT')).toBe(true))
+  const put = calls.find(([u, i]) => u.endsWith('/r3/checks/2026-12-05') && i.method === 'PUT')!
+  expect(JSON.parse(put[1].body as string)).toMatchObject({ account_id: 'a1' })
+})
+
+test('contas a pagar: desmarcar avisa que o lançamento é apagado e chama DELETE', async () => {
+  const ask = vi.fn(() => true)
+  vi.stubGlobal('confirm', ask)
   go('/contas')
   await userEvent.click(await screen.findByRole('checkbox', { name: /Luz/ }))
+  expect(ask).toHaveBeenCalledWith(expect.stringContaining('lançamento'))
   await waitFor(() => expect(calls.some(([u, i]) => u === `/spaces/${SP}/recurring/r2/checks/2026-12-10` && i.method === 'DELETE')).toBe(true))
 })
 

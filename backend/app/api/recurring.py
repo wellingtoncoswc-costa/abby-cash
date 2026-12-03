@@ -96,6 +96,8 @@ class ChecklistOut(BaseModel):
 
 
 class CheckIn(BaseModel):
+    account_id: UUID | None = None  # de onde saiu (despesa) / onde entrou (receita)
+    card_id: UUID | None = None  # só despesa: vira compra na fatura do cartão
     paid_amount_cents: Cents | None = None  # padrão: o valor previsto
     paid_on: date | None = None  # padrão: hoje no fuso do usuário
 
@@ -175,7 +177,8 @@ async def check(
     body = body or CheckIn()
     c = await cl.check_item(
         session, actor_id=user.id, space_id=space_id, item_id=item_id, due_on=due_on,
-        today=local_today(user.tz), paid_amount_cents=body.paid_amount_cents, paid_on=body.paid_on,
+        today=local_today(user.tz), account_id=body.account_id, card_id=body.card_id,
+        paid_amount_cents=body.paid_amount_cents, paid_on=body.paid_on,
     )  # fmt: skip
     return {"item_id": c.item_id, "due_on": c.due_on, "paid_amount_cents": c.paid_amount_cents,
             "paid_on": c.paid_on}  # fmt: skip

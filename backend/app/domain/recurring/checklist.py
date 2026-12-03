@@ -4,8 +4,7 @@ from datetime import date
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.audit import audit
@@ -16,6 +15,7 @@ from app.domain.recurring.models import RecurringCheck, RecurringItem
 from app.domain.recurring.service import occurrences, visible_item
 from app.domain.spaces.access import require_member
 from app.domain.transactions.models import Transaction
+from app.domain.transactions.service import create_transaction, delete_transaction
 
 
 @dataclass(frozen=True)
@@ -146,24 +146,50 @@ async def _add_loan_installments(
 
 async def check_item(
     session: AsyncSession, *, actor_id: UUID, space_id: UUID, item_id: UUID, due_on: date,
-    today: date, paid_amount_cents: int | None = None, paid_on: date | None = None,
+    today: date, account_id: UUID | None = None, card_id: UUID | None = None,
+    paid_amount_cents: int | None = None, paid_on: date | None = None,
 ) -> RecurringCheck:  # fmt: skip
-    """Marca a ocorrência como paga/recebida. Só controle: não cria lançamento. Idempotente."""
+    """Paga/recebe a ocorrência e lança: despesa na conta, compra no cartão (entra na fatura) ou
+    receita na conta. A origem é obrigatória (conta OU cartão; receita só conta). Pagar de novo
+    substitui o lançamento anterior."""
     item = await visible_item(session, actor_id, space_id, item_id)  # qualquer membro
     if not occurrences(item, due_on, due_on):
         raise DomainError("invalid_occurrence")
     amount = item.amount_cents if paid_amount_cents is None else paid_amount_cents
     if amount <= 0:
         raise DomainError("invalid_amount")
-    values = {"paid_amount_cents": amount, "paid_on": paid_on or today, "checked_by": actor_id}
-    await session.execute(
-        insert(RecurringCheck)
-        .values(item_id=item.id, due_on=due_on, **values)
-        .on_conflict_do_update(index_elements=["item_id", "due_on"], set_=values)
+    if account_id is None and card_id is None:
+        raise DomainError("source_account_required")
+    if (account_id is not None and card_id is not None) or (
+        card_id is not None and item.type == "income"
+    ):
+        raise DomainError("invalid_payment_source")
+    on = paid_on or today
+    tx = await create_transaction(
+        session, actor_id=actor_id, space_id=item.space_id, type=item.type, amount_cents=amount,
+        occurred_on=on, description=item.description, category_id=item.category_id,
+        account_id=account_id, card_id=card_id,
+    )  # fmt: skip
+    old = await session.get(RecurringCheck, (item.id, due_on))
+    if old is not None:  # pagou de novo: o lançamento antigo sai (e leva a marcação junto)
+        if old.transaction_id is not None:
+            await delete_transaction(session, actor_id=actor_id, tx_id=old.transaction_id)
+        else:
+            await session.delete(old)
+            await session.flush()
+    session.add(
+        RecurringCheck(
+            item_id=item.id,
+            due_on=due_on,
+            paid_amount_cents=amount,
+            paid_on=on,
+            checked_by=actor_id,
+            transaction_id=tx.id,
+        )
     )
     audit(session, actor_id, "recurring.check", "recurring_item", item.id,
-          {"space_id": str(space_id), "due_on": due_on.isoformat(),
-           "amount_cents": amount})  # fmt: skip
+          {"space_id": str(space_id), "due_on": due_on.isoformat(), "amount_cents": amount,
+           "transaction_id": str(tx.id)})  # fmt: skip
     await session.commit()
     check = await session.get(RecurringCheck, (item.id, due_on), populate_existing=True)
     assert check is not None
@@ -173,12 +199,15 @@ async def check_item(
 async def uncheck_item(
     session: AsyncSession, *, actor_id: UUID, space_id: UUID, item_id: UUID, due_on: date
 ) -> None:
+    """Desmarca e apaga o lançamento do pagamento (o saldo/a fatura voltam ao que eram)."""
     item = await visible_item(session, actor_id, space_id, item_id)
-    await session.execute(
-        delete(RecurringCheck).where(
-            RecurringCheck.item_id == item.id, RecurringCheck.due_on == due_on
-        )
-    )
+    check = await session.get(RecurringCheck, (item.id, due_on))
+    if check is None:
+        return
+    if check.transaction_id is not None:
+        await delete_transaction(session, actor_id=actor_id, tx_id=check.transaction_id)
+    else:
+        await session.delete(check)
     audit(session, actor_id, "recurring.uncheck", "recurring_item", item.id,
           {"space_id": str(space_id), "due_on": due_on.isoformat()})  # fmt: skip
     await session.commit()

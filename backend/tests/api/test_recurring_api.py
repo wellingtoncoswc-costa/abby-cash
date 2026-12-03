@@ -1,4 +1,4 @@
-from tests.factories import auth, make_family, make_user
+from tests.factories import auth, make_account, make_family, make_user
 
 
 async def test_recurring_flow_over_http(client, session):
@@ -53,6 +53,8 @@ async def test_checklist_and_checks_over_http(client, session):
     body = {"type": "expense", "description": "Luz", "amount_cents": 12_000,
             "rule": {"kind": "monthly", "day": 10}, "starts_on": "2026-11-01"}  # fmt: skip
     iid = (await client.post(f"/spaces/{sp}/recurring", headers=h, json=body)).json()["id"]
+    acc = await make_account(session, a.default_space_id, initial=100_000)
+    src = {"account_id": str(acc.id)}
     url = f"/spaces/{sp}/recurring/checklist?month=2026-12"
     r = await client.get(url, headers=h)
     assert r.status_code == 200
@@ -61,26 +63,32 @@ async def test_checklist_and_checks_over_http(client, session):
     assert r.json()["expense"]["totals"]["remaining_cents"] == 12_000
     assert (row["kind"], row["bill_id"], row["loan_kind"]) == ("item", None, None)
     chk = f"/spaces/{sp}/recurring/{iid}/checks/2026-12-10"
-    put = await client.put(chk, headers=h, json={})
+    nosrc = await client.put(chk, headers=h, json={})  # sem origem: não paga
+    assert nosrc.status_code == 422 and nosrc.json() == {"detail": "source_account_required"}
+    put = await client.put(chk, headers=h, json=src)
     assert put.status_code == 200 and put.json()["paid_amount_cents"] == 12_000
+    bal = (await client.get(f"/accounts/{acc.id}", headers=h)).json()["balance_cents"]
+    assert bal == 88_000  # pagar lança a despesa na conta escolhida
     r = await client.get(url, headers=h)
     assert r.json()["expense"]["items"][0]["status"] == "paid"
     assert r.json()["expense"]["totals"] == {
         "expected_cents": 12_000, "paid_cents": 12_000, "remaining_cents": 0,
         "count": 1, "paid_count": 1,
     }  # fmt: skip
-    bad = await client.put(f"/spaces/{sp}/recurring/{iid}/checks/2026-12-11", headers=h, json={})
+    bad = await client.put(f"/spaces/{sp}/recurring/{iid}/checks/2026-12-11", headers=h, json=src)
     assert bad.status_code == 422
-    zero = await client.put(chk, headers=h, json={"paid_amount_cents": 0})
+    zero = await client.put(chk, headers=h, json=src | {"paid_amount_cents": 0})
     assert zero.status_code == 422
     month13 = await client.get(f"/spaces/{sp}/recurring/checklist?month=2026-13", headers=h)
     assert month13.status_code == 422
     assert (await client.delete(chk, headers=h)).status_code == 204
     r = await client.get(url, headers=h)
     assert r.json()["expense"]["totals"]["paid_count"] == 0
+    bal = (await client.get(f"/accounts/{acc.id}", headers=h)).json()["balance_cents"]
+    assert bal == 100_000  # desmarcar apaga o lançamento e devolve o saldo
     other = auth(b)  # estranho não vê nem marca
     assert (await client.get(url, headers=other)).status_code in (403, 404)
-    assert (await client.put(chk, headers=other, json={})).status_code in (403, 404)
+    assert (await client.put(chk, headers=other, json=src)).status_code in (403, 404)
 
 
 async def test_checklist_lists_loan_installments_over_http(client, session):

@@ -46,7 +46,7 @@ class RecurringItem(Base):
 
 
 class RecurringCheck(Base):
-    """Ocorrência marcada como paga/recebida. Linha existe = feito; apagar = desmarcar."""
+    """Ocorrência paga/recebida. Linha existe = feito; apagar = desmarcar (e apaga o lançamento)."""
 
     __tablename__ = "recurring_checks"
     __table_args__ = (
@@ -60,6 +60,10 @@ class RecurringCheck(Base):
     paid_amount_cents: Mapped[int] = mapped_column(BigInteger)
     paid_on: Mapped[date] = mapped_column(Date)
     checked_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    # lançamento criado ao pagar (despesa na conta, compra no cartão ou receita); some junto
+    transaction_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("transactions.id", ondelete="SET NULL"), index=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

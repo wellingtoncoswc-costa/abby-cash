@@ -6,7 +6,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.accounts.access import use_account
@@ -14,6 +14,7 @@ from app.domain.accounts.models import Account
 from app.domain.attachments import delete_unreferenced, remove_files
 from app.domain.audit import audit
 from app.domain.errors import DomainError
+from app.domain.recurring.models import RecurringCheck
 from app.domain.spaces.access import require_member
 from app.domain.transactions.models import Transaction
 from app.domain.transactions.rules import check_common, signed
@@ -289,6 +290,9 @@ async def delete_transaction(
     for goal_id in goal_ids:
         await session.get(Goal, goal_id, with_for_update=True)  # serializa com retiradas
     attachment_ids = {t.attachment_id for t in victims if t.attachment_id is not None}
+    await session.execute(  # conta a pagar paga por este lançamento: volta a ficar em aberto
+        delete(RecurringCheck).where(RecurringCheck.transaction_id.in_([t.id for t in victims]))
+    )
     for t in victims:
         await session.delete(t)
     await session.flush()

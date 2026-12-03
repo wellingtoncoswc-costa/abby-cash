@@ -1,12 +1,13 @@
 import difflib
 import re
 from datetime import timedelta
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import delete, select
 
 from app.assistant.flows.common import ask, remaining_of
-from app.assistant.flows.payment import choose_account
+from app.assistant.flows.payment import choose_account, choose_payment
 from app.assistant.intents import ParsedIntent
 from app.assistant.models import ConversationState
 from app.assistant.replies import NO_ACCOUNT, ZERO, options_text
@@ -17,6 +18,7 @@ from app.core.text import fold
 from app.domain.bills.models import Bill
 from app.domain.payments import pay_bill, pay_invoice
 from app.domain.recurring.checklist import check_item, pending_occurrences
+from app.domain.recurring.models import RecurringItem
 from app.domain.spaces.models import SpaceMember
 
 
@@ -58,9 +60,9 @@ async def take_reminded(t: Turn) -> dict[str, list[str]]:
 
 
 async def pay_item(t: Turn, p: ParsedIntent, text: str, data: dict[str, list[str]]) -> str | None:
-    """Conta do checklist citada no texto (ou a única lembrada): só marca como paga, sem
-    lançamento. None = não achou, segue para faturas/parcelas. Com várias do mesmo nome, a mais
-    antiga. # ponytail: janela de 60 dias para trás até o fim do mês"""
+    """Conta do checklist citada no texto (ou a única lembrada): pergunta a origem e paga.
+    None = não achou, segue para faturas/parcelas. Com várias do mesmo nome, a mais antiga.
+    # ponytail: janela de 60 dias para trás até o fim do mês"""
     if "fatura" in fold(text):
         return None
     mine = list(
@@ -77,14 +79,47 @@ async def pay_item(t: Turn, p: ParsedIntent, text: str, data: dict[str, list[str
         if len(named) != 1:
             return None
     o = named[0]
+    d = Draft(action="pay", p=p, space_id=o.space_id, item_id=o.item_id, due_on=o.due_on)
+    return await run_item(t, d)
+
+
+def _source_options(ctx: Any) -> list[Pay]:
+    """Contas e cartões do espaço, para a pergunta "de onde saiu?"."""
+    chosen, options = choose_account(ctx, [])
+    accounts = [chosen] if chosen is not None else options
+    return accounts + [Pay(type="card", id=c.id, label=f"Cartão {c.name}") for c in ctx.cards]
+
+
+async def run_item(t: Turn, d: Draft) -> str:
+    """Paga a conta do checklist: origem = dica (conta ou cartão) -> única opção -> pergunta com
+    contas E cartões. Lança despesa na conta ou compra na fatura; o valor dito vence o previsto."""
+    assert d.item_id is not None and d.due_on is not None
+    ctx = await t.context(d.space_id)  # exige ser membro do espaço da conta
+    if d.payment is None:
+        if d.p.card_hint or d.p.account_hint:
+            chosen, options = choose_payment(ctx, d.p, income=False)
+        else:
+            options = _source_options(ctx)
+            chosen = options[0] if len(options) == 1 else None
+        if chosen is None:
+            if not options:
+                return NO_ACCOUNT
+            d.options = options
+            return await ask(
+                t, d, "payment",
+                options_text("De qual conta ou cartão saiu?", [o.label for o in options]),
+            )  # fmt: skip
+        d.payment = chosen
+    by_card = d.payment.type == "card"
     chk = await check_item(
-        t.session, actor_id=t.user_id, space_id=o.space_id, item_id=o.item_id, due_on=o.due_on,
-        today=t.today, paid_amount_cents=p.amount_cents,
+        t.session, actor_id=t.user_id, space_id=d.space_id, item_id=d.item_id, due_on=d.due_on,
+        today=t.today, paid_amount_cents=d.p.amount_cents,
+        account_id=None if by_card else d.payment.id, card_id=d.payment.id if by_card else None,
     )  # fmt: skip
-    return (
-        f"✅ {o.description} · {format_brl(chk.paid_amount_cents)} · marcada como paga\n"
-        "Sem lançamento: saldo e relatórios não mudam."
-    )
+    item = await t.session.get(RecurringItem, d.item_id)
+    name = item.description if item is not None else "Conta"
+    value = format_brl(chk.paid_amount_cents)
+    return f"✅ {name} · {value} · marcada como paga · {d.payment.label}"
 
 
 async def _go(t: Turn, p: ParsedIntent, bill: Bill, rem: int) -> str:
@@ -145,6 +180,8 @@ async def start(t: Turn, p: ParsedIntent, text: str = "") -> str:
 
 async def run(t: Turn, d: Draft) -> str:
     """Quita a conta escolhida: origem = dica -> padrão -> pergunta; valor = o que falta."""
+    if d.item_id is not None:
+        return await run_item(t, d)
     bill = await t.session.get(Bill, d.bill_id)
     if bill is None:
         return "Não encontrei essa conta."
