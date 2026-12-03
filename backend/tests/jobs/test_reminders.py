@@ -143,3 +143,31 @@ async def test_delete_series_stops_even_if_source_paid(session, ana):
     assert src.recurrence_rule is None
     await daily_bills_job({}, today=date(2027, 3, 1))
     assert date(2027, 4, 10) not in set(await session.scalars(select(Bill.due_on)))
+
+
+async def test_checklist_item_reminders_once_per_kind_and_paid_is_silent(session, ana, tg):
+    from app.domain.recurring.checklist import check_item
+    from app.domain.recurring.models import RecurringReminderSent
+    from app.domain.recurring.service import create_item
+
+    def new(description, cents, type="expense"):
+        return create_item(
+            session, actor_id=ana.id, space_id=ana.default_space_id, type=type,
+            description=description, amount_cents=cents, rule=monthly(26),
+            starts_on=date(2026, 11, 1),
+        )  # fmt: skip
+
+    luz = await new("Conta de luz", 12_000)
+    pago = await new("Água", 5_000)
+    await new("Salário", 900_000, "income")  # receita não gera lembrete
+    await check_item(
+        session, actor_id=ana.id, space_id=ana.default_space_id, item_id=pago.id,
+        due_on=date(2026, 11, 26), today=date(2026, 11, 25),
+    )  # fmt: skip
+    await send_bill_reminders({}, now=at(25, 13))  # véspera, depois das 09:00
+    await send_bill_reminders({}, now=at(25, 14))  # outro ciclo: sem repetir
+    assert [t for _, t in tg.sent] == ["🔔 Amanhã vence: Conta de luz · R$ 120,00."]
+    rows = list(await session.scalars(select(RecurringReminderSent)))
+    assert [(r.item_id, r.kind) for r in rows] == [(luz.id, "day_before")]
+    st = await session.scalar(select(ConversationState))
+    assert st is not None and st.data["last_reminded_items"] == [f"{luz.id}:2026-11-26"]

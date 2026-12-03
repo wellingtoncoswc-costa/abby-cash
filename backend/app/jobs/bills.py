@@ -17,6 +17,8 @@ from app.domain.bills.recurrence import Recurrence, generate_occurrences
 from app.domain.bills.status import bill_paid_cents
 from app.domain.cards.models import Invoice
 from app.domain.cards.service import invoice_remaining, sync_invoice_bill
+from app.domain.recurring.checklist import pending_occurrences
+from app.domain.recurring.models import RecurringReminderSent
 from app.domain.spaces.models import SpaceMember
 from app.domain.users.models import User
 from app.jobs.scheduler import isolated
@@ -30,10 +32,16 @@ _TEXT = {
 _OFFSET = {1: "day_before", 0: "due", -1: "overdue"}  # vencimento - hoje
 
 
-async def _remember(user_id: UUID, channel: str, bill_ids: list[UUID], now: datetime) -> None:
+async def _remember(
+    user_id: UUID, channel: str, bill_ids: list[UUID], item_keys: list[str], now: datetime
+) -> None:
     """Contexto do "paguei" (24 h); não pisa em pergunta pendente ainda viva."""
-    values = {"kind": "reminder", "data": {"last_reminded_bill_ids": [str(i) for i in bill_ids]},
-              "expires_at": now + REMINDER_TTL}  # fmt: skip
+    values = {
+        "kind": "reminder",
+        "data": {"last_reminded_bill_ids": [str(i) for i in bill_ids],
+                 "last_reminded_items": item_keys},
+        "expires_at": now + REMINDER_TTL,
+    }  # fmt: skip
     async with SessionLocal() as s:
         await s.execute(
             insert(ConversationState)
@@ -78,6 +86,13 @@ async def _remind_user(user_id: UUID, now: datetime) -> None:
             if left > 0:
                 kind = _OFFSET[(b.due_on - today).days]
                 todo.append((b.id, kind, b.description, format_brl(left)))
+        items_todo = [
+            (o, _OFFSET[(o.due_on - today).days])
+            for o in await pending_occurrences(
+                s, mine, today - timedelta(days=1), today + timedelta(days=1)
+            )
+            if o.responsible_user_id in (user_id, None)
+        ]
     sent: dict[str, list[UUID]] = {}
     for bill_id, kind, description, value in todo:
         async with SessionLocal() as s:  # insere primeiro: execuções concorrentes não duplicam
@@ -96,8 +111,35 @@ async def _remind_user(user_id: UUID, now: datetime) -> None:
                 await s.commit()
                 continue
         sent.setdefault(channel, []).append(bill_id)
-    for channel, ids in sent.items():
-        await _remember(user_id, channel, ids, now)
+    sent_items: dict[str, list[str]] = {}
+    for o, kind in items_todo:
+        async with SessionLocal() as s:  # insere primeiro: execuções concorrentes não duplicam
+            claimed = await s.scalar(
+                insert(RecurringReminderSent)
+                .values(item_id=o.item_id, due_on=o.due_on, user_id=user_id, kind=kind)
+                .on_conflict_do_nothing()
+                .returning(RecurringReminderSent.kind)
+            )
+            await s.commit()
+            if claimed is None:
+                continue
+            channel = await notify_user(
+                user_id, _TEXT[kind].format(d=o.description, v=format_brl(o.amount_cents))
+            )
+            if channel is None:  # não entregou: libera para o próximo ciclo
+                await s.execute(
+                    delete(RecurringReminderSent).where(
+                        RecurringReminderSent.item_id == o.item_id,
+                        RecurringReminderSent.due_on == o.due_on,
+                        RecurringReminderSent.user_id == user_id,
+                        RecurringReminderSent.kind == kind,
+                    )
+                )
+                await s.commit()
+                continue
+        sent_items.setdefault(channel, []).append(f"{o.item_id}:{o.due_on}")
+    for channel in sent.keys() | sent_items.keys():
+        await _remember(user_id, channel, sent.get(channel, []), sent_items.get(channel, []), now)
 
 
 async def send_bill_reminders(
