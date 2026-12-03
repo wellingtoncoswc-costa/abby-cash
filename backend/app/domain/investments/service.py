@@ -15,7 +15,7 @@ from app.domain.investments.models import Investment, InvestmentMovement, PriceQ
 from app.domain.investments.quotes import fetch_quotes, latest_close, upsert_quotes
 from app.domain.investments.valuation import cdi_factors, fixed_value, weekday_factors
 from app.domain.pockets.models import CdiRate
-from app.domain.spaces.access import require_member
+from app.domain.spaces.access import require_member, require_owner
 from app.domain.transactions.models import Transaction
 from app.domain.transactions.rules import check_common
 
@@ -56,6 +56,23 @@ async def create_investment(
     await session.flush()
     audit(session, actor_id, "investment.create", "investment", inv.id,
           {"space_id": str(space_id), "kind": kind})  # fmt: skip
+    await session.commit()
+    return inv
+
+
+async def update_investment(
+    session: AsyncSession, *, actor_id: UUID, investment_id: UUID, fields: dict[str, Any]
+) -> Investment:
+    """Só o dono. Nome em qualquer ativo; taxa e vencimento só em renda fixa (ticker e tipo ficam
+    travados: mudá-los reescreveria a valorização do histórico)."""
+    inv = await visible_investment(session, actor_id, investment_id, lock=True)
+    await require_owner(session, actor_id, inv.space_id)
+    if inv.kind in VARIABLE and fields.keys() & {"rate_type", "rate_bp"}:
+        raise DomainError("invalid_investment")
+    for k, v in fields.items():
+        setattr(inv, k, v)
+    audit(session, actor_id, "investment.update", "investment", inv.id,
+          {"space_id": str(inv.space_id), "fields": sorted(fields)})  # fmt: skip
     await session.commit()
     return inv
 
@@ -224,7 +241,8 @@ async def dashboard(
         a: dict[str, Any] = {
             "id": i.id, "name": i.name, "kind": i.kind, "ticker": i.ticker, "quantity": None,
             "avg_price_cents": None, "price_cents": None, "quote_date": None,
-            "day_change_bp": None, "contributed_cents": contributed,
+            "day_change_bp": None, "contributed_cents": contributed, "rate_type": i.rate_type,
+            "rate_bp": i.rate_bp, "maturity_on": i.maturity_on,
         }  # fmt: skip
         if i.kind in VARIABLE:
             assert i.ticker is not None

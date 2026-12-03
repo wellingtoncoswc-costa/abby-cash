@@ -294,6 +294,45 @@ test('investimentos: aportar em ação envia quantidade e conta', async () => {
   expect(JSON.parse(post[1].body as string)).toMatchObject({ account_id: 'a1', quantity: '10' })
 })
 
+const CDB = { id: 'i2', name: 'CDB Inter', kind: 'cdb', ticker: null, quantity: null, avg_price_cents: null, price_cents: null, quote_date: null, day_change_bp: null, contributed_cents: 100000, value_cents: 101000, profit_cents: 1000, profit_bp: 100, rate_type: 'cdi_pct', rate_bp: 11000, maturity_on: null }
+
+test('investimentos: editar renda fixa envia nome, taxa e vencimento', async () => {
+  routes[`/spaces/${SP}/investments/dashboard`] = () => J({ ...INV, assets: [CDB] })
+  routes['/investments/i2'] = () => J({ id: 'i2' })
+  go('/investimentos')
+  await userEvent.click(await screen.findByRole('button', { name: 'Editar ativo' }))
+  expect(screen.getByLabelText('Taxa (%)')).toHaveValue('110,00')
+  await userEvent.clear(screen.getByLabelText('Nome do ativo'))
+  await userEvent.type(screen.getByLabelText('Nome do ativo'), 'CDB Inter 2')
+  await userEvent.clear(screen.getByLabelText('Taxa (%)'))
+  await userEvent.type(screen.getByLabelText('Taxa (%)'), '115,5')
+  await userEvent.type(screen.getByLabelText('Vencimento (opcional)'), '2027-06-30')
+  await userEvent.click(screen.getByRole('button', { name: 'Salvar alterações' }))
+  const patch = calls.find(([u, i]) => u === '/investments/i2' && i.method === 'PATCH')!
+  expect(JSON.parse(patch[1].body as string)).toEqual({ name: 'CDB Inter 2', rate_type: 'cdi_pct', rate_bp: 11550, maturity_on: '2027-06-30' })
+})
+
+test('investimentos: ação só edita o nome e o card pode ser excluído', async () => {
+  routes[`/spaces/${SP}/investments/dashboard`] = () => J(INV)
+  routes['/investments/i1'] = () => new Response(null, { status: 204 })
+  vi.stubGlobal('confirm', () => true)
+  go('/investimentos')
+  await userEvent.click(await screen.findByRole('button', { name: 'Editar ativo' }))
+  expect(screen.queryByLabelText('Taxa (%)')).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'Excluir' }))
+  await waitFor(() => expect(calls.some(([u, i]) => u === '/investments/i1' && i.method === 'DELETE')).toBe(true))
+})
+
+test('investimentos: ativo com aportes não exclui e mostra o motivo', async () => {
+  routes[`/spaces/${SP}/investments/dashboard`] = () => J(INV)
+  routes['/investments/i1'] = () => J({ detail: 'investment_has_history' }, 422)
+  vi.stubGlobal('confirm', () => true)
+  go('/investimentos')
+  await userEvent.click(await screen.findByRole('button', { name: 'Editar ativo' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Excluir' }))
+  expect(await screen.findByText(/não pode ser excluído/)).toBeInTheDocument()
+})
+
 test('investimentos: ativo recém-cadastrado aparece com o caminho para aportar', async () => {
   routes[`/spaces/${SP}/investments/dashboard`] = () => J({
     assets: [{ ...INV.assets[0], quantity: '0', avg_price_cents: null, contributed_cents: 0, value_cents: 0, profit_cents: 0, profit_bp: null }],

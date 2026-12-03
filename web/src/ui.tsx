@@ -14,6 +14,7 @@ const MSG: Record<string, string> = {
   budget_not_found: 'Teto não definido.',
   family_space_exists: 'Você já tem um espaço familiar.',
   not_found: 'Não encontrado.',
+  investment_has_history: 'Este ativo tem aportes e não pode ser excluído.',
   invalid_code: 'Código inválido.',
   totp_already_enabled: 'O 2FA já está ativo.',
   invalid_amount: 'Valor inválido.',

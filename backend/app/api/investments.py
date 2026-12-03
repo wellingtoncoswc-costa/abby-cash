@@ -37,6 +37,13 @@ class MoveIn(BaseModel):
     unit_price_cents: Cents | None = None  # opcional: vence o preço do dia
 
 
+class InvestmentPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    rate_type: Literal["cdi_pct", "fixed"] | None = None
+    rate_bp: int | None = Field(default=None, strict=True, ge=1, le=100_000)
+    maturity_on: date | None = None  # null remove o vencimento
+
+
 class InvestmentOut(BaseModel):
     id: UUID
     space_id: UUID
@@ -106,6 +113,20 @@ async def add_redeem(
     investment_id: UUID, body: MoveIn, user: CurrentUser, session: Session
 ) -> dict[str, Any]:
     return await _move(svc.redeem, investment_id, body, user, session)
+
+
+@router.patch("/investments/{investment_id}", response_model=InvestmentOut)
+async def patch(
+    investment_id: UUID, body: InvestmentPatch, user: CurrentUser, session: Session
+) -> dict[str, Any]:
+    fields = body.model_dump(exclude_unset=True)
+    for k in ("name", "rate_type", "rate_bp"):
+        if k in fields and fields[k] is None:
+            del fields[k]
+    inv = await svc.update_investment(
+        session, actor_id=user.id, investment_id=investment_id, fields=fields
+    )
+    return row(inv)
 
 
 @router.delete("/investments/{investment_id}", status_code=204)

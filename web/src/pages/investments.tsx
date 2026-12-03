@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { api } from '../api/client'
+import { api, ApiError } from '../api/client'
 import type { InvAsset, InvDashboard, InvestmentPanel } from '../api/types'
 import { formatBRL, parseBRL } from '../lib/money'
 import { useSpace } from '../space'
-import { AccountSelect, Btn, Card, Err, Field, Modal, PlusButton, br, today, useAccounts, useGet, useSend } from '../ui'
+import { AccountSelect, Btn, Card, EditBox, Err, Field, Modal, PlusButton, br, today, useAccounts, useGet, useIsOwner, useSend } from '../ui'
 
 const KIND: Record<string, string> = { stock: 'Ações', fii: 'Fundos imobiliários', cdb: 'CDB', lci: 'LCI', lca: 'LCA' }
 const VARIAVEL = ['stock', 'fii']
@@ -17,6 +17,7 @@ const toBp = (v: string) => {
   return /^\d+$/.test(i) && /^\d*$/.test(f) ? Number(i) * 100 + Number((f + '00').slice(0, 2)) : 0
 }
 const label = (a: InvAsset) => a.ticker ?? a.name
+const fromBp = (bp: number) => `${Math.trunc(bp / 100)},${pad2(bp % 100)}`
 
 function Resumo({ d }: { d: InvDashboard }) {
   return (
@@ -118,6 +119,7 @@ function AtivoPanel({ a }: { a: InvAsset }) {
 }
 
 function Ativo({ a }: { a: InvAsset }) {
+  const owner = useIsOwner()
   const [open, setOpen] = useState<'buys' | 'redeems' | null>(null)
   const [panel, setPanel] = useState(false)
   return (
@@ -138,6 +140,18 @@ function Ativo({ a }: { a: InvAsset }) {
       <Btn type="button" className="mt-2 bg-muted-foreground hover:bg-muted-foreground/90" onClick={() => setPanel(!panel)}>{panel ? 'Ocultar painel' : 'Ver painel'}</Btn>
       {panel && <AtivoPanel a={a} />}
       {open && <MovimentoForm a={a} kind={open} onDone={() => setOpen(null)} />}
+      <EditBox what="ativo" canEdit={owner}
+        fields={[{ k: 'name', label: 'Nome do ativo', v: a.name }, ...(VARIAVEL.includes(a.kind) ? [] : [
+          { k: 'rate_type', label: 'Rentabilidade', v: a.rate_type ?? 'cdi_pct', options: [['cdi_pct', '% do CDI'], ['fixed', 'Prefixada a.a.']] as [string, string][] },
+          { k: 'rate', label: 'Taxa (%)', v: a.rate_bp ? fromBp(a.rate_bp) : '' },
+          { k: 'maturity', label: 'Vencimento (opcional)', v: a.maturity_on ?? '', type: 'date' },
+        ])]}
+        save={(v) => {
+          if (VARIAVEL.includes(a.kind)) return api('PATCH', `/investments/${a.id}`, { name: v.name })
+          const bp = toBp(v.rate)
+          return bp ? api('PATCH', `/investments/${a.id}`, { name: v.name, rate_type: v.rate_type, rate_bp: bp, maturity_on: v.maturity || null }) : Promise.reject(new ApiError(422, 'invalid_amount'))
+        }}
+        remove={() => api('DELETE', `/investments/${a.id}`)} />
     </Card>
   )
 }
