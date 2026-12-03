@@ -26,11 +26,11 @@ async def test_month_sums_every_source_and_never_counts_twice(session):
     sp = a.default_space_id
     await create_item(  # salário fixo 5.000 dia 30
         session, actor_id=a.id, space_id=sp, type="income", description="Salário",
-        amount_cents=500_000, account_id=acc.id, rule=monthly(30), starts_on=date(2026, 11, 1),
+        amount_cents=500_000, rule=monthly(30), starts_on=date(2026, 11, 1),
     )  # fmt: skip
     await create_item(  # aluguel fixo 1.500 dia 28
         session, actor_id=a.id, space_id=sp, type="expense", description="Aluguel",
-        amount_cents=150_000, account_id=acc.id, rule=monthly(28), starts_on=date(2026, 11, 1),
+        amount_cents=150_000, rule=monthly(28), starts_on=date(2026, 11, 1),
     )  # fmt: skip
     await create_loan(  # financiamento 800 desde out, 12 parcelas: nov(1ª em aberto?) e seguintes
         session, actor_id=a.id, space_id=sp, kind="financing", name="Carro",
