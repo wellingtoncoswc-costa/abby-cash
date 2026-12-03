@@ -35,9 +35,7 @@ async def test_upcoming_report_lists_unchecked_items_only(client, session):
         session, actor_id=a.id, space_id=a.default_space_id, item_id=item.id, due_on=due,
         today=today,
     )  # fmt: skip
-    assert not [
-        u for u in await upcoming() if u["description"] == "Luz" and u["due_on"] == str(due)
-    ]
+    assert await luz_rows() == []
 
 
 async def test_weekly_digest_lists_unchecked_items(session):
