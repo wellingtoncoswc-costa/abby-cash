@@ -227,6 +227,30 @@ test('painel: mapa de calor mostra o gasto de cada dia', async () => {
   }
 })
 
+test('painel: próximas contas mostra faturas abertas e parcelas junto com o checklist', async () => {
+  const b = { space_id: SP, category_id: null, responsible_user_id: null, recurrence_rule: null, recurrence_id: null, loan_id: null, installment_number: null, settled_historical_at: null, created_at: '2026-11-01T00:00:00Z' }
+  routes[`/spaces/${SP}/bills`] = () => J([
+    { ...b, id: 'f1', kind: 'invoice', description: 'Fatura Visa 11/2026', amount_cents: 45000, due_on: '2026-12-12', status: 'open', invoice_id: 'i1' },
+    { ...b, id: 'f2', kind: 'invoice', description: 'Fatura Roxinho 11/2026', amount_cents: 20000, due_on: '2026-12-20', status: 'partial', invoice_id: 'i2' },
+    { ...b, id: 'f3', kind: 'invoice', description: 'Fatura Paga 11/2026', amount_cents: 9900, due_on: '2026-12-08', status: 'paid', invoice_id: 'i3' },
+    { ...b, id: 'f4', kind: 'invoice', description: 'Fatura Vazia 11/2026', amount_cents: 0, due_on: '2026-12-09', status: 'open', invoice_id: 'i4' },
+    { ...b, id: 'f5', kind: 'manual', description: 'Carro (3/48)', amount_cents: 80000, due_on: '2026-12-15', status: 'open', invoice_id: null, loan_id: 'l1', installment_number: 3 },
+  ])
+  go('/')
+  const box = within((await screen.findByRole('heading', { name: 'Próximas contas' })).closest('section')!)
+  expect(await box.findByText(/Fatura Visa 11\/2026/)).toBeInTheDocument()
+  expect(box.getByText('R$ 450,00')).toBeInTheDocument()
+  expect(box.getByText(/Fatura Roxinho/)).toBeInTheDocument()
+  expect(box.getByText(/parcial/)).toBeInTheDocument()
+  expect(box.getByText(/Carro \(3\/48\)/)).toBeInTheDocument()
+  expect(box.getByText('Aluguel')).toBeInTheDocument() // item do checklist continua na lista
+  expect(box.queryByText(/Fatura Paga/)).toBeNull()
+  expect(box.queryByText(/Fatura Vazia/)).toBeNull()
+  const urls = calls.map(([u]) => u).filter((u) => u.startsWith(`/spaces/${SP}/bills`))
+  expect(urls[0]).toMatch(/start=\d{4}-\d{2}-01&end=\d{4}-\d{2}-\d{2}$/)
+  routes[`/spaces/${SP}/bills`] = () => J([])
+})
+
 test('painel: meta batida ganha o selo', async () => {
   routes[`/spaces/${SP}/goals`] = () => J([{ id: 'g1', name: 'Viagem', saved_cents: 100000, target_cents: 100000 }])
   go('/')

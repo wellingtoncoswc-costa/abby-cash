@@ -2,7 +2,7 @@ import { Link } from '@tanstack/react-router'
 import { useState, type ReactNode } from 'react'
 import { Cell, Pie, PieChart, ResponsiveContainer } from 'recharts'
 import { ApiError } from '../api/client'
-import type { Account, Budget, Checklist, Goal, Tx } from '../api/types'
+import type { Account, Bill, Budget, Checklist, Goal, Tx } from '../api/types'
 import { Anel, podeAnimar, useCountUp, useNovos } from '../anim'
 import { MapaCalor } from '../heatmap'
 import { gastoPorDia, insights } from '../lib/insights'
@@ -23,7 +23,16 @@ export function Dashboard() {
   const ant = new Date(y, m - 2, 1)
   const prevTxs = useGet<Tx[]>(`/spaces/${spaceId}/transactions?start=${monthKey(ant)}-01&end=${monthKey(ant)}-${new Date(y, m - 1, 0).getDate()}&limit=500`)
   const checklist = useGet<Checklist>(`/spaces/${spaceId}/recurring/checklist?month=${month}`)
-  const bills = { data: checklist.data?.expense.items.filter((r) => r.status !== 'paid') }
+  const dueBills = useGet<Bill[]>(`/spaces/${spaceId}/bills?start=${month}-01&end=${month}-${last}`)
+  // próximas contas do mês: itens do checklist + faturas abertas e parcelas de financiamento
+  const bills = {
+    data: checklist.data && dueBills.data
+      ? [
+          ...checklist.data.expense.items.filter((r) => r.status !== 'paid').map((r) => ({ key: `${r.item_id}${r.due_on}`, description: r.description, due_on: r.due_on, amount_cents: r.amount_cents, partial: false })),
+          ...dueBills.data.filter((x) => x.status !== 'paid' && x.amount_cents > 0).map((x) => ({ key: x.id, description: x.description, due_on: x.due_on, amount_cents: x.amount_cents, partial: x.status === 'partial' })),
+        ]
+      : undefined,
+  }
   const goals = useGet<Goal[]>(`/spaces/${spaceId}/goals`)
   const accounts = useGet<Account[]>('/accounts')
   const noBudget = budget.error instanceof ApiError && budget.error.status === 404
@@ -92,7 +101,7 @@ export function Dashboard() {
         <div className="grid content-start gap-8">
           <Secao title="Próximas contas">
             {!bills.data ? <Esqueleto rotulo="contas" /> : bills.data.length === 0 ? <p className="text-muted-foreground">Nenhuma conta em aberto.</p> : (
-              <ul className="divide-y divide-border">{[...(bills.data ?? [])].sort((a, b) => a.due_on.localeCompare(b.due_on)).slice(0, 5).map((b) => <li key={`${b.item_id}${b.due_on}`} className="flex justify-between py-2"><span>{b.description} <span className="text-muted-foreground">· {b.due_on.split('-').reverse().join('/')}</span></span><span className="tabular font-medium">{formatBRL(b.amount_cents)}</span></li>)}</ul>
+              <ul className="divide-y divide-border">{[...(bills.data ?? [])].sort((a, b) => a.due_on.localeCompare(b.due_on)).slice(0, 5).map((b) => <li key={b.key} className="flex justify-between py-2"><span>{b.description} <span className="text-muted-foreground">· {b.due_on.split('-').reverse().join('/')}{b.partial ? ' · parcial' : ''}</span></span><span className="tabular font-medium">{formatBRL(b.amount_cents)}</span></li>)}</ul>
             )}
           </Secao>
           <Secao title="Metas">
