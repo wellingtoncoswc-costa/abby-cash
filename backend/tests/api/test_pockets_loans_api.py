@@ -163,7 +163,7 @@ async def test_loan_flow_and_isolation_over_http(client, session):
     got = (await client.get(f"/loans/{loan['id']}", headers=ha)).json()
     assert (got["paid_count"], got["remaining_cents"], got["progress_pct"]) == (1, 450_000, 10)
     locked = await client.delete(f"/bills/{bills[1]['id']}", headers=ha)
-    assert locked.status_code == 422 and locked.json() == {"detail": "loan_bill_locked"}
+    assert locked.status_code == 404  # parcela não se apaga: a rota não existe mais
     for bad in (0, 481):
         r = await client.post(
             f"/spaces/{sp}/loans", headers=ha, json=body | {"installments_total": bad}

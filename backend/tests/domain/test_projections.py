@@ -4,7 +4,6 @@ import pytest
 from fastapi import HTTPException
 
 from app.domain.bills.recurrence import monthly
-from app.domain.bills.service import create_bill
 from app.domain.cards.service import register_card_purchase
 from app.domain.loans.service import create_loan
 from app.domain.projections.service import projections
@@ -36,14 +35,9 @@ async def test_month_sums_every_source_and_never_counts_twice(session):
         session, actor_id=a.id, space_id=sp, kind="financing", name="Carro",
         installment_cents=80_000, installments_total=12, first_due_on=date(2026, 12, 10),
     )  # fmt: skip
-    # conta avulsa em dez + duplicata do aluguel (mesmo nome/valor) que não deve contar
-    await create_bill(
-        session, actor_id=a.id, space_id=sp, description="Internet", amount_cents=10_000,
-        due_on=date(2026, 12, 15),
-    )  # fmt: skip
-    await create_bill(
-        session, actor_id=a.id, space_id=sp, description="aluguel", amount_cents=150_000,
-        due_on=date(2026, 12, 28),
+    await create_item(  # conta avulsa em dez (ocorrência única do checklist)
+        session, actor_id=a.id, space_id=sp, type="expense", description="Internet",
+        amount_cents=10_000, starts_on=date(2026, 12, 15),
     )  # fmt: skip
     card = await make_card(session, a, sp, closing_day=10, due_day=20)
     await register_card_purchase(  # cai na fatura que vence 20/12
@@ -53,11 +47,12 @@ async def test_month_sums_every_source_and_never_counts_twice(session):
     p = await projections(session, viewer_id=a.id, space_id=sp, today=TODAY, months=6)
     nov, dez = p["months"][0], p["months"][1]
     assert (nov["income_fixed_cents"], nov["expense_fixed_cents"]) == (500_000, 150_000)
-    assert dez["income_fixed_cents"] == 500_000 and dez["expense_fixed_cents"] == 150_000
+    assert dez["income_fixed_cents"] == 500_000
+    assert dez["expense_fixed_cents"] == 160_000  # aluguel + Internet avulsa
     assert dez["expense_loans_cents"] == 80_000
     assert dez["expense_cards_cents"] == 30_000
-    assert dez["expense_bills_cents"] == 10_000  # Internet; o "aluguel" duplicado não conta
-    assert dez["net_committed_cents"] == 500_000 - 150_000 - 80_000 - 30_000 - 10_000
+    assert dez["expense_bills_cents"] == 0  # só faturas/parcelas têm Bill agora
+    assert dez["net_committed_cents"] == 500_000 - 160_000 - 80_000 - 30_000
     assert dez["commitment_bp"] == (150_000 + 80_000 + 30_000 + 10_000) * 10_000 // 500_000
     assert [e["name"] for e in p["loans_ending"]] == ["Carro"]
     assert p["loans_ending"][0]["last_due_on"] == date(2027, 11, 10)

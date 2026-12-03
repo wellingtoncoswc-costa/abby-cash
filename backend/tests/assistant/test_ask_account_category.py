@@ -2,11 +2,11 @@ from datetime import date
 
 from sqlalchemy import select
 
-from app.domain.bills.service import create_bill
 from app.domain.categories.models import CategoryRule
 from app.domain.transactions.models import Transaction
 from tests.assistant.fakes import expense, intent
 from tests.assistant.test_conversation import nubank_default
+from tests.factories import make_bill
 
 
 async def test_expense_asks_account_even_with_default(ana, parser, session):
@@ -37,10 +37,7 @@ async def test_unknown_category_asks_and_learns(ana, parser, session):
 
 async def test_pay_bill_asks_source_account(ana, session):
     await nubank_default(session, ana.user)
-    await create_bill(
-        session, actor_id=ana.user.id, space_id=ana.user.default_space_id, description="Luz",
-        amount_cents=15_000, due_on=date(2026, 11, 30),
-    )  # fmt: skip
+    await make_bill(session, ana.user, amount_cents=15_000, due_on=date(2026, 11, 30))
     await ana.say("paguei")
     assert (await ana.say("sim")).startswith("De qual conta saiu?")
     assert (await ana.say("nubank")).startswith("✅ Paguei R$ 150,00 · Luz · hoje · Conta Nubank")

@@ -17,6 +17,7 @@ from tests.factories import (
     TS,
     category_id,
     make_account,
+    make_bill,
     make_card,
     make_family,
     make_link,
@@ -566,13 +567,7 @@ async def test_a_deleted_transaction_confirmed_later_is_reported_politely(ana, p
 
 
 async def test_pay_one_pending_bill_from_default_account(ana, session, parser):
-    from app.domain.bills.service import create_bill
-
-    sp = ana.user.default_space_id
-    bill = await create_bill(
-        session, actor_id=ana.user.id, space_id=sp, description="Luz", amount_cents=15_000,
-        due_on=date(2026, 11, 30),
-    )  # fmt: skip
+    bill = await make_bill(session, ana.user, amount_cents=15_000, due_on=date(2026, 11, 30))
     assert await ana.say("paguei") == "Pagar Luz R$ 150,00? Responda sim ou não"
     assert (await ana.say("sim")).startswith("✅ Paguei R$ 150,00 · Luz · hoje · Carteira")
     await session.refresh(bill)
@@ -587,14 +582,11 @@ async def test_pay_one_pending_bill_from_default_account(ana, session, parser):
 
 async def test_pay_many_lists_and_choose_second(ana, session, parser):
     from app.domain.bills.models import Bill
-    from app.domain.bills.service import create_bill
 
-    sp = ana.user.default_space_id
     for name, day in (("Luz", 28), ("Internet", 30)):
-        await create_bill(
-            session, actor_id=ana.user.id, space_id=sp, description=name, amount_cents=10_000,
-            due_on=date(2026, 11, day),
-        )  # fmt: skip
+        await make_bill(
+            session, ana.user, description=name, amount_cents=10_000, due_on=date(2026, 11, day)
+        )
     reply = await ana.say("paguei")
     assert reply.startswith("Qual conta você pagou? Responda com o número:\n1) Luz")
     assert "2) Internet · vence 30/11 · R$ 100,00" in reply
@@ -605,13 +597,10 @@ async def test_pay_many_lists_and_choose_second(ana, session, parser):
 
 
 async def test_pay_never_offers_other_peoples_bills(session, new_chat):
-    from app.domain.bills.service import create_bill
-
     ana, bia = await new_chat("ana@x.com", "111"), await new_chat("bia@x.com", "222")
-    await create_bill(
-        session, actor_id=bia.user.id, space_id=bia.user.default_space_id, description="Aluguel",
-        amount_cents=100_000, due_on=date(2026, 11, 30),
-    )  # fmt: skip
+    await make_bill(
+        session, bia.user, description="Aluguel", amount_cents=100_000, due_on=date(2026, 11, 30)
+    )
     assert await ana.say("paguei") == "Não encontrei contas em aberto."
 
 

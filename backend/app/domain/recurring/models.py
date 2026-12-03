@@ -33,8 +33,6 @@ class RecurringItem(Base):
     type: Mapped[str] = mapped_column(String(8))
     description: Mapped[str] = mapped_column(String(200))
     amount_cents: Mapped[int] = mapped_column(BigInteger)
-    # legado: some na migração B; já não é preenchida
-    account_id: Mapped[UUID | None] = mapped_column(ForeignKey("accounts.id"), index=True)
     category_id: Mapped[UUID | None] = mapped_column(ForeignKey("categories.id"))
     rule: Mapped[dict[str, Any] | None] = mapped_column(JSONB)  # None = ocorrência única
     starts_on: Mapped[date] = mapped_column(Date)
@@ -45,20 +43,6 @@ class RecurringItem(Base):
     )
     created_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-
-
-class RecurringPosting(Base):
-    """Legado (lançamento automático); removido na migração B."""
-
-    __tablename__ = "recurring_postings"
-
-    item_id: Mapped[UUID] = mapped_column(
-        ForeignKey("recurring_items.id", ondelete="CASCADE"), primary_key=True
-    )
-    due_on: Mapped[date] = mapped_column(Date, primary_key=True)
-    transaction_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("transactions.id", ondelete="SET NULL")
-    )
 
 
 class RecurringCheck(Base):

@@ -8,7 +8,6 @@ from sqlalchemy import func, select
 from app.core.money import MAX_CENTS
 from app.domain.audit import AuditLog
 from app.domain.bills.models import Bill
-from app.domain.bills.service import create_bill
 from app.domain.cards.models import Invoice
 from app.domain.cards.service import invoice_total, register_card_purchase
 from app.domain.errors import DomainError
@@ -21,7 +20,14 @@ from app.domain.transactions.service import (
     delete_transaction,
     update_transaction,
 )
-from tests.factories import category_id, make_account, make_card, make_family, make_user
+from tests.factories import (
+    category_id,
+    make_account,
+    make_bill,
+    make_card,
+    make_family,
+    make_user,
+)
 
 D = date(2026, 11, 10)
 
@@ -69,9 +75,7 @@ async def test_payments_and_transfers_are_not_editable(session):
     ana = await make_user(session, "ana@x.com")
     sp = ana.default_space_id
     acc = await make_account(session, sp, initial=100_000)
-    bill = await create_bill(
-        session, actor_id=ana.id, space_id=sp, description="Luz", amount_cents=5_000, due_on=D
-    )
+    bill = await make_bill(session, ana, amount_cents=5_000, due_on=D)
     paid = await pay_bill(session, actor_id=ana.id, bill_id=bill.id, account_id=acc.id, paid_on=D)
     with pytest.raises(DomainError, match="not_editable"):
         await update_transaction(session, actor_id=ana.id, tx_id=paid.id, amount_cents=1)
@@ -183,9 +187,7 @@ async def test_delete_bill_payment_reopens_the_bill(session):
     ana = await make_user(session, "ana@x.com")
     sp = ana.default_space_id
     acc = await make_account(session, sp, initial=100_000)
-    bill = await create_bill(
-        session, actor_id=ana.id, space_id=sp, description="Luz", amount_cents=5_000, due_on=D
-    )
+    bill = await make_bill(session, ana, amount_cents=5_000, due_on=D)
     paid = await pay_bill(session, actor_id=ana.id, bill_id=bill.id, account_id=acc.id, paid_on=D)
     await session.refresh(bill)
     assert bill.status == "paid"

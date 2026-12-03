@@ -14,6 +14,7 @@ from app.domain.bills.models import Bill
 from app.domain.categories.defaults import DEFAULT_EXPENSE, DEFAULT_INCOME
 from app.domain.categories.models import Category
 from app.domain.errors import DomainError
+from app.domain.recurring.models import RecurringItem
 from app.domain.spaces.access import require_member
 from app.domain.spaces.models import Space, SpaceInvite, SpaceMember
 from app.domain.users.models import User
@@ -134,6 +135,11 @@ async def _drop_member(session: AsyncSession, space_id: UUID, user_id: UUID) -> 
     await session.execute(
         update(Bill)
         .where(Bill.space_id == space_id, Bill.responsible_user_id == user_id)
+        .values(responsible_user_id=None)
+    )
+    await session.execute(
+        update(RecurringItem)
+        .where(RecurringItem.space_id == space_id, RecurringItem.responsible_user_id == user_id)
         .values(responsible_user_id=None)
     )
     await session.execute(
