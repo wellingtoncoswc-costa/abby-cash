@@ -19,7 +19,7 @@ Contas a pagar e a receber viram um controle paralelo, em formato de checklist p
 ## API (sob `/spaces/{id}/recurring`)
 - `POST`, `GET`, `PATCH /{item}`, `DELETE /{item}`: iguais, sem `account_id`. Só o dono cria/edita/exclui; qualquer membro vê.
 - `GET /checklist?month=YYYY-MM`: por tipo, lista de ocorrências `{item_id, description, category_id, due_on, amount_cents, paid_amount_cents, paid_on, status}` (`pending|paid|overdue`) e totais `{expected_cents, paid_cents, remaining_cents, items, items_paid}` separados para `expense` e `income`. Inclui só itens ativos dentro de `starts_on`..`ends_on`.
-- `PUT /checks/{item}/{due_on}`: marca (`paid_amount_cents` e `paid_on` opcionais; padrão = valor previsto, hoje no fuso do usuário). Idempotente. `DELETE` desmarca. `due_on` precisa ser ocorrência válida do item (senão 422). Qualquer membro marca/desmarca.
+- `PUT /spaces/{id}/recurring/{item}/checks/{due_on}`: marca (`paid_amount_cents` e `paid_on` opcionais; padrão = valor previsto, hoje no fuso do usuário). Idempotente. `DELETE` desmarca. `due_on` precisa ser ocorrência válida do item (senão 422). Qualquer membro marca/desmarca.
 - Valores sempre `int` em centavos (`amount_cents`).
 
 ## Web (reescreve "Contas a pagar")
@@ -32,9 +32,9 @@ Contas a pagar e a receber viram um controle paralelo, em formato de checklist p
 ## Impacto
 - **Lembretes/resumo** (`jobs/bills.py`, `jobs/digest.py`): ocorrências de `expense` sem check, 09:00 no fuso do usuário. A receber não gera lembrete.
 - **Chat** (`assistant/flows/pay.py`): casa com o item pendente do mês, marca como pago, sem pedir conta nem lançar. Resposta: `✅ Luz · R$ 120,00 · marcada como paga` (indica que não houve lançamento).
-- **Projeções**: ocorrência com check no mês conta como paga; fatura e empréstimo inalterados.
+- **Projeções**: sem mudança de cálculo (o checklist não altera saldo, então as ocorrências futuras seguem contando); só deixam de depender de `account_id`.
 - **Relatórios** (`reports/service.py`): "próximos 30 dias" lê checklist + faturas. Nenhuma agregação de gasto lê o checklist.
-- **Remoções**: `pay_bill` manual, job `recurring.post_due`, `recurring_postings`, obrigatoriedade de conta. Excluir conta deixa de checar `RecurringItem` (`accounts/service.py`).
+- **Remoções**: criação/edição/exclusão de conta manual (`create_bill`, `update_bill`, `delete_bill`), job `recurring.post_due`, `recurring_postings`, `bill_recurrence_skips`, `recurring_items.account_id`. `pay_bill` permanece só para parcelas de financiamento/consórcio (`Bill.loan_id`). Excluir conta deixa de checar `RecurringItem` (`accounts/service.py`).
 - **Privacidade**: limpeza de espaço apaga checks e itens.
 - **CLAUDE.md**: regra "pagamentos sempre têm conta de origem" passa a valer só para fatura e empréstimo; documentar o checklist.
 
