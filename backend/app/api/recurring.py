@@ -2,13 +2,14 @@ from datetime import date
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
 from app.api.deps import CurrentUser, Session
 from app.api.schemas import Cents
 from app.core.dates import local_today
 from app.domain.bills.recurrence import Recurrence
+from app.domain.recurring import checklist as cl
 from app.domain.recurring import service as svc
 
 router = APIRouter(tags=["recurring"])
@@ -61,6 +62,48 @@ class RecurringOut(BaseModel):
     next_due_on: date | None
 
 
+class ChecklistRowOut(BaseModel):
+    item_id: UUID
+    description: str
+    category_id: UUID | None
+    due_on: date
+    amount_cents: int
+    paid_amount_cents: int | None
+    paid_on: date | None
+    status: Literal["pending", "paid", "overdue"]
+
+
+class ChecklistTotalsOut(BaseModel):
+    expected_cents: int
+    paid_cents: int
+    remaining_cents: int
+    count: int
+    paid_count: int
+
+
+class ChecklistSectionOut(BaseModel):
+    items: list[ChecklistRowOut]
+    totals: ChecklistTotalsOut
+
+
+class ChecklistOut(BaseModel):
+    month: date
+    expense: ChecklistSectionOut
+    income: ChecklistSectionOut
+
+
+class CheckIn(BaseModel):
+    paid_amount_cents: Cents | None = None  # padrão: o valor previsto
+    paid_on: date | None = None  # padrão: hoje no fuso do usuário
+
+
+class CheckOut(BaseModel):
+    item_id: UUID
+    due_on: date
+    paid_amount_cents: int
+    paid_on: date
+
+
 def _out(item: Any, next_due_on: date | None) -> dict[str, Any]:
     cols = ("id space_id type description amount_cents category_id rule starts_on "
             "ends_on active responsible_user_id").split()  # fmt: skip
@@ -108,3 +151,37 @@ async def patch(
 @router.delete("/spaces/{space_id}/recurring/{item_id}", status_code=204)
 async def delete(space_id: UUID, item_id: UUID, user: CurrentUser, session: Session) -> None:
     await svc.delete_item(session, actor_id=user.id, space_id=space_id, item_id=item_id)
+
+
+@router.get("/spaces/{space_id}/recurring/checklist", response_model=ChecklistOut)
+async def checklist(
+    space_id: UUID, user: CurrentUser, session: Session,
+    month: Annotated[str, Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")],
+) -> dict[str, Any]:  # fmt: skip
+    return await cl.checklist(
+        session, viewer_id=user.id, space_id=space_id,
+        month=date.fromisoformat(f"{month}-01"), today=local_today(user.tz),
+    )  # fmt: skip
+
+
+@router.put("/spaces/{space_id}/recurring/{item_id}/checks/{due_on}", response_model=CheckOut)
+async def check(
+    space_id: UUID, item_id: UUID, due_on: date, user: CurrentUser, session: Session,
+    body: CheckIn | None = None,
+) -> dict[str, Any]:  # fmt: skip
+    body = body or CheckIn()
+    c = await cl.check_item(
+        session, actor_id=user.id, space_id=space_id, item_id=item_id, due_on=due_on,
+        today=local_today(user.tz), paid_amount_cents=body.paid_amount_cents, paid_on=body.paid_on,
+    )  # fmt: skip
+    return {"item_id": c.item_id, "due_on": c.due_on, "paid_amount_cents": c.paid_amount_cents,
+            "paid_on": c.paid_on}  # fmt: skip
+
+
+@router.delete("/spaces/{space_id}/recurring/{item_id}/checks/{due_on}", status_code=204)
+async def uncheck(
+    space_id: UUID, item_id: UUID, due_on: date, user: CurrentUser, session: Session
+) -> None:
+    await cl.uncheck_item(
+        session, actor_id=user.id, space_id=space_id, item_id=item_id, due_on=due_on
+    )

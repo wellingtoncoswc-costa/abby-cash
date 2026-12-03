@@ -45,3 +45,38 @@ async def test_recurring_validation_and_access(client, session):
     denied = await client.post(f"/spaces/{fam.id}/recurring", headers=auth(b), json=base)
     assert denied.status_code in (403, 404)  # só o dono cadastra
     assert (await client.get(f"/spaces/{fam.id}/recurring", headers=auth(b))).status_code == 200
+
+
+async def test_checklist_and_checks_over_http(client, session):
+    a, b = await make_user(session, "a@x.com"), await make_user(session, "b@x.com")
+    h, sp = auth(a), str(a.default_space_id)
+    body = {"type": "expense", "description": "Luz", "amount_cents": 12_000,
+            "rule": {"kind": "monthly", "day": 10}, "starts_on": "2026-11-01"}  # fmt: skip
+    iid = (await client.post(f"/spaces/{sp}/recurring", headers=h, json=body)).json()["id"]
+    url = f"/spaces/{sp}/recurring/checklist?month=2026-12"
+    r = await client.get(url, headers=h)
+    assert r.status_code == 200
+    row = r.json()["expense"]["items"][0]
+    assert row["due_on"] == "2026-12-10" and row["status"] in ("pending", "overdue")
+    assert r.json()["expense"]["totals"]["remaining_cents"] == 12_000
+    chk = f"/spaces/{sp}/recurring/{iid}/checks/2026-12-10"
+    put = await client.put(chk, headers=h, json={})
+    assert put.status_code == 200 and put.json()["paid_amount_cents"] == 12_000
+    r = await client.get(url, headers=h)
+    assert r.json()["expense"]["items"][0]["status"] == "paid"
+    assert r.json()["expense"]["totals"] == {
+        "expected_cents": 12_000, "paid_cents": 12_000, "remaining_cents": 0,
+        "count": 1, "paid_count": 1,
+    }  # fmt: skip
+    bad = await client.put(f"/spaces/{sp}/recurring/{iid}/checks/2026-12-11", headers=h, json={})
+    assert bad.status_code == 422
+    zero = await client.put(chk, headers=h, json={"paid_amount_cents": 0})
+    assert zero.status_code == 422
+    month13 = await client.get(f"/spaces/{sp}/recurring/checklist?month=2026-13", headers=h)
+    assert month13.status_code == 422
+    assert (await client.delete(chk, headers=h)).status_code == 204
+    r = await client.get(url, headers=h)
+    assert r.json()["expense"]["totals"]["paid_count"] == 0
+    other = auth(b)  # estranho não vê nem marca
+    assert (await client.get(url, headers=other)).status_code in (403, 404)
+    assert (await client.put(chk, headers=other, json={})).status_code in (403, 404)
