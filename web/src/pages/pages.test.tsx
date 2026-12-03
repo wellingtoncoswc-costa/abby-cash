@@ -287,6 +287,42 @@ test('fatura antiga: marcar como paga antes do cadastro e desfazer', async () =>
   expect(calls.some(([u, i]) => u === '/invoices/i1/settle' && i.method === 'DELETE')).toBe(true)
 })
 
+const COM_ITENS = { ...FATURA, statement: { items: [
+  { id: 't1', type: 'expense', amount_cents: 20000, occurred_on: '2026-07-20', description: 'Mercado', merchant: null },
+  { id: 't2', type: 'income', amount_cents: -5000, occurred_on: '2026-07-22', description: 'Estorno', merchant: null },
+], private_total_cents: 0, total_cents: 15000 } }
+
+test('fatura: editar o valor de cada lançamento', async () => {
+  routes['/cards/k1/invoices'] = () => J([FATURA])
+  routes['/invoices/i1'] = () => J(COM_ITENS)
+  routes['/transactions/t1'] = () => J({ id: 't1' })
+  go('/cartoes')
+  await userEvent.click(await screen.findByRole('button', { name: /Fatura 05\/08\/2026/ }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Editar valor de Mercado' }))
+  const campo = screen.getByLabelText('Valor de Mercado')
+  expect(campo).toHaveValue('200,00')
+  await userEvent.clear(campo)
+  await userEvent.type(campo, '150,50')
+  await userEvent.click(screen.getByRole('button', { name: 'Salvar valor' }))
+  const patch = calls.find(([u, i]) => u === '/transactions/t1' && i.method === 'PATCH')!
+  expect(JSON.parse(patch[1].body as string)).toEqual({ amount_cents: 15050 })
+  await userEvent.click(screen.getByRole('button', { name: 'Editar valor de Estorno' }))
+  expect(screen.getByLabelText('Valor de Estorno')).toHaveValue('50,00') // crédito edita o valor positivo
+})
+
+test('fatura: excluir pede confirmação e chama DELETE', async () => {
+  routes['/cards/k1/invoices'] = () => J([FATURA])
+  routes['/invoices/i1'] = () => J(COM_ITENS)
+  const ask = vi.fn(() => true)
+  vi.stubGlobal('confirm', ask)
+  go('/cartoes')
+  await userEvent.click(await screen.findByRole('button', { name: /Fatura 05\/08\/2026/ }))
+  routes['/invoices/i1'] = (init) => (init.method === 'DELETE' ? new Response(null, { status: 204 }) : J(COM_ITENS))
+  await userEvent.click(await screen.findByRole('button', { name: 'Excluir fatura' }))
+  expect(ask).toHaveBeenCalledWith(expect.stringContaining('compras e pagamentos'))
+  await waitFor(() => expect(calls.some(([u, i]) => u === '/invoices/i1' && i.method === 'DELETE')).toBe(true))
+})
+
 test('fatura paga aparece com o status na lista', async () => {
   routes['/cards/k1/invoices'] = () => J([{ ...FATURA, status: 'paid', remaining_cents: 0 }])
   go('/cartoes')

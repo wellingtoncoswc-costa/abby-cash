@@ -3,15 +3,16 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import case, exists, func, select
+from sqlalchemy import case, delete, exists, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dates import add_months
 from app.domain.accounts.access import use_account
 from app.domain.accounts.statement import Statement, build_statement
+from app.domain.attachments import delete_unreferenced, remove_files
 from app.domain.audit import audit, snap
-from app.domain.bills.models import Bill
+from app.domain.bills.models import Bill, BillReminderSent
 from app.domain.bills.status import invoice_paid, refresh_status
 from app.domain.cards.billing import (
     InvoiceDates,
@@ -287,6 +288,33 @@ async def register_invoice_total(
     inv = await session.get(Invoice, txs[0].invoice_id)
     assert inv is not None
     return inv
+
+
+async def delete_invoice(session: AsyncSession, *, actor_id: UUID, invoice_id: UUID) -> None:
+    """Só o dono do espaço do cartão. Apaga a fatura e os lançamentos dela (compras, créditos e
+    pagamentos: o saldo das contas volta ao que era). Outras parcelas de compras parceladas ficam.
+    Recusa se houver lançamento de outro espaço (compra privada de um membro, pagamento por conta
+    pessoal): apagar mexeria em dado dele."""
+    inv, card = await visible_invoice(session, actor_id, invoice_id)
+    await require_owner(session, actor_id, card.space_id)
+    bill = await session.scalar(select(Bill).where(Bill.invoice_id == inv.id).with_for_update())
+    txs = list(await session.scalars(select(Transaction).where(Transaction.invoice_id == inv.id)))
+    if any(t.space_id != card.space_id for t in txs):
+        raise DomainError("invoice_has_other_spaces")
+    attachment_ids = {t.attachment_id for t in txs if t.attachment_id is not None}
+    for t in txs:
+        await session.delete(t)
+    await session.flush()  # lançamentos primeiro: apontam para a fatura e a conta espelho
+    if bill is not None:
+        await session.execute(delete(BillReminderSent).where(BillReminderSent.bill_id == bill.id))
+        await session.delete(bill)
+    await session.delete(inv)
+    await session.flush()
+    audit(session, actor_id, "invoice.delete", "invoice", inv.id,
+          {"space_id": str(card.space_id), "transactions": len(txs)})  # fmt: skip
+    paths = await delete_unreferenced(session, attachment_ids)
+    await session.commit()
+    remove_files(paths)
 
 
 async def invoice_statement(session: AsyncSession, viewer_id: UUID, invoice_id: UUID) -> Statement:

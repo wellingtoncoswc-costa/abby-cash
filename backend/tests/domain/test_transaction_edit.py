@@ -131,6 +131,11 @@ async def test_installment_group_edit_rules(session):
     )  # fmt: skip
     with pytest.raises(DomainError, match="installment_group_not_editable"):
         await update_transaction(session, actor_id=ana.id, tx_id=txs[0].id, amount_cents=1)
+    with pytest.raises(DomainError, match="installment_group_not_editable"):  # data muda a fatura
+        await update_transaction(
+            session, actor_id=ana.id, tx_id=txs[0].id, occurred_on=date(2026, 11, 6),
+            installment_amount=True,
+        )  # fmt: skip
     lazer = await category_id(session, sp, "Lazer")
     await update_transaction(session, actor_id=ana.id, tx_id=txs[0].id, category_id=lazer)
     cats = list(await session.scalars(select(Transaction.category_id)))
@@ -322,3 +327,26 @@ async def test_concurrent_delete_and_edit_serialize(session):
     assert isinstance(res[0], list)  # a exclusão sempre vence no fim
     assert not isinstance(res[1], Exception) or _is_404(res[1])  # edição: aplicada antes, ou 404
     assert await count(session) == 0 and await account_balance(session, acc.id) == 100_000
+
+
+async def test_installment_value_edit_changes_only_that_installment(session):
+    from app.domain.bills.models import Bill
+
+    ana = await make_user(session, "ana@x.com")
+    sp = ana.default_space_id
+    card = await make_card(session, ana, sp)
+    txs = await register_card_purchase(
+        session, actor_id=ana.id, space_id=sp, card_id=card.id, amount_cents=30_000,
+        occurred_on=date(2026, 11, 5), installments=3,
+    )  # fmt: skip
+    await update_transaction(
+        session, actor_id=ana.id, tx_id=txs[1].id, amount_cents=12_345, installment_amount=True
+    )
+    amounts = {t.id: t.amount_cents for t in await session.scalars(select(Transaction))}
+    assert amounts == {txs[0].id: 10_000, txs[1].id: 12_345, txs[2].id: 10_000}
+    mirror = await session.scalar(select(Bill).where(Bill.invoice_id == txs[1].invoice_id))
+    assert mirror is not None and mirror.amount_cents == 12_345  # conta espelho = total da fatura
+    lazer = await category_id(session, sp, "Lazer")
+    await update_transaction(session, actor_id=ana.id, tx_id=txs[1].id, category_id=lazer)
+    cats = list(await session.scalars(select(Transaction.category_id)))
+    assert cats == [lazer] * 3  # categoria continua valendo para o grupo inteiro

@@ -23,8 +23,28 @@ export function PayForm({ path, defaultCents, requireAmount }: { path: string; d
   )
 }
 
+/** Corrige só o valor de um lançamento da fatura (crédito/estorno edita o valor positivo). */
+function ItemValor({ i }: { i: Statement['items'][number] }) {
+  const [open, setOpen] = useState(false)
+  const nome = i.description || i.merchant || 'lançamento'
+  const [v, setV] = useState(centsText(Math.abs(i.amount_cents)))
+  const cents = parseBRL(v)
+  const save = useSend(() => api('PATCH', `/transactions/${i.id}`, { amount_cents: cents! }), () => setOpen(false))
+  if (!open) return <button type="button" className="underline" aria-label={`Editar valor de ${nome}`} onClick={() => { setV(centsText(Math.abs(i.amount_cents))); setOpen(true) }}>Editar valor</button>
+  return (
+    <form className="mt-1 flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (cents) save.mutate() }}>
+      <input inputMode="decimal" aria-label={`Valor de ${nome}`} value={v} onChange={(e) => setV(e.target.value)} />
+      <Btn type="submit" disabled={save.isPending || !cents}>Salvar valor</Btn>
+      <Btn type="button" className="bg-muted-foreground hover:bg-muted-foreground/90" onClick={() => setOpen(false)}>Cancelar</Btn>
+      <Err e={save.error} />
+    </form>
+  )
+}
+
 function InvoiceView({ id }: { id: string }) {
+  const owner = useIsOwner()
   const inv = useGet<Invoice & { statement: Statement }>(`/invoices/${id}`)
+  const del = useSend(() => api('DELETE', `/invoices/${id}`))
   const settle = useSend((on: boolean) => api(on ? 'POST' : 'DELETE', `/invoices/${id}/settle`))
   if (!inv.data) return <p>Carregando…</p>
   const { statement: st } = inv.data
@@ -32,12 +52,14 @@ function InvoiceView({ id }: { id: string }) {
   return (
     <div>
       <p>Total {formatBRL(inv.data.total_cents)} · pago {formatBRL(inv.data.paid_cents)} · restante {formatBRL(inv.data.remaining_cents)}</p>
-      <ul>{st.items.map((i) => <li key={i.id} className="flex justify-between"><span>{br(i.occurred_on)} {i.description || i.merchant}</span><span>{formatBRL(i.amount_cents)}</span></li>)}</ul>
+      <ul>{st.items.map((i) => <li key={i.id}><div className="flex justify-between"><span>{br(i.occurred_on)} {i.description || i.merchant}</span><span>{formatBRL(i.amount_cents)}</span></div><ItemValor i={i} /></li>)}</ul>
       {st.private_total_cents !== 0 && <p className="flex justify-between font-medium"><span>Outros lançamentos (privados)</span><span>{formatBRL(st.private_total_cents)}</span></p>}
       {baixa && <Btn type="button" disabled={settle.isPending} onClick={() => settle.mutate(false)}>Desfazer baixa</Btn>}
       {!baixa && inv.data.paid_cents === 0 && inv.data.total_cents > 0 && <Btn type="button" disabled={settle.isPending} onClick={() => settle.mutate(true)}>Marcar como paga (paga antes do cadastro)</Btn>}
       <Err e={settle.error} />
       {inv.data.remaining_cents > 0 && <PayForm path={`/invoices/${id}/payments`} defaultCents={inv.data.remaining_cents} requireAmount />}
+      {owner && <Btn type="button" className="mt-2 bg-destructive hover:bg-destructive/90" disabled={del.isPending} onClick={() => { if (confirm('Excluir esta fatura? As compras e pagamentos dela serão apagados (o saldo das contas volta ao que era). As demais parcelas de compras parceladas ficam.')) del.mutate() }}>Excluir fatura</Btn>}
+      <Err e={del.error} />
     </div>
   )
 }

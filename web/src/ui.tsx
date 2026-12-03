@@ -14,6 +14,7 @@ const MSG: Record<string, string> = {
   budget_not_found: 'Teto não definido.',
   family_space_exists: 'Você já tem um espaço familiar.',
   not_found: 'Não encontrado.',
+  invoice_has_other_spaces: 'Esta fatura tem lançamentos de outros espaços (compra privada ou pagamento por conta pessoal) e não pode ser excluída.',
   invalid_code: 'Código inválido.',
   totp_already_enabled: 'O 2FA já está ativo.',
   invalid_amount: 'Valor inválido.',

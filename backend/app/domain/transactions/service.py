@@ -220,17 +220,21 @@ async def update_transaction(
     session: AsyncSession, *, actor_id: UUID, tx_id: UUID, amount_cents: int | None = None,
     description: str | None = None, merchant: str | None = None,
     category_id: UUID | None = None, occurred_on: date | None = None,
+    installment_amount: bool = False,
 ) -> Transaction:  # fmt: skip
     """Corrige um lançamento (None = não muda). Só despesa/receita: pagamentos e aportes têm
-    fluxo próprio (só podem ser apagados). Parcelado: só categoria/descrição/estabelecimento,
-    no grupo todo."""
+    fluxo próprio (só podem ser apagados). Parcelado: categoria/descrição/estabelecimento valem
+    para o grupo todo; o valor só muda com `installment_amount=True` (web) e vale só para a parcela
+    editada; a data não muda."""
     from app.domain.cards.models import Invoice
     from app.domain.cards.service import sync_invoice_bill
 
     tx, group = await _target(session, actor_id, tx_id)
     if tx.type == "transfer" or tx.bill_id is not None or tx.goal_id is not None:
         raise DomainError("not_editable")
-    if tx.installment_group_id is not None and (amount_cents is not None or occurred_on):
+    if tx.installment_group_id is not None and (
+        occurred_on or (amount_cents is not None and not installment_amount)
+    ):
         raise DomainError("installment_group_not_editable")
     if tx.card_id is not None and occurred_on is not None:
         raise DomainError("card_date_not_editable")  # mudaria a fatura: apague e lance de novo
@@ -242,7 +246,7 @@ async def update_transaction(
     )  # fmt: skip
     before = {"amount_cents": tx.amount_cents, "category_id": str(tx.category_id)}
     for t in group:
-        if amount_cents is not None:
+        if amount_cents is not None and t.id == tx.id:  # só esta parcela
             t.amount_cents = amount_cents
         if description is not None:
             t.description = description

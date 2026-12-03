@@ -23,6 +23,7 @@ from app.domain.cards.panel import card_panel
 from app.domain.cards.service import (
     create_card,
     delete_card,
+    delete_invoice,
     invoice_statement,
     invoice_summary,
     register_card_credit,
@@ -166,6 +167,11 @@ class CardPatch(BaseModel):
     due_day: Day | None = None
     limit_cents: Cents | None = None  # null remove o limite
     payment_account_id: UUID | None = None  # null remove a conta de pagamento
+
+
+@router.delete("/invoices/{invoice_id}", status_code=204)
+async def delete_inv(invoice_id: UUID, user: CurrentUser, session: Session) -> None:
+    await delete_invoice(session, actor_id=user.id, invoice_id=invoice_id)
 
 
 @router.post("/invoices/{invoice_id}/settle", response_model=InvoiceOut)
