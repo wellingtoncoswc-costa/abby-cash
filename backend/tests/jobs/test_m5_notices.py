@@ -3,9 +3,9 @@ from datetime import UTC, date, datetime
 import pytest
 
 from app.core.dates import local_today
-from app.domain.bills.service import create_bill
 from app.domain.budgets.service import set_budget
 from app.domain.goals.service import create_goal
+from app.domain.recurring.service import create_item
 from app.domain.transactions.service import create_transaction
 from app.jobs import budgets as jb
 from app.jobs import digest as jd
@@ -85,9 +85,9 @@ async def test_weekly_digest_content(session, sent):
     await _spend(session, a, fam.id, 5000, date(2026, 11, 21))
     await _spend(session, a, fam.id, 9900, date(2026, 11, 1))  # fora da semana
     await _spend(session, b, b.default_space_id, 77700, date(2026, 11, 20))  # espaço do outro
-    await create_bill(
-        session, actor_id=a.id, space_id=fam.id, description="Luz", amount_cents=18000,
-        due_on=date(2026, 11, 25),
+    await create_item(
+        session, actor_id=a.id, space_id=fam.id, type="expense", description="Luz",
+        amount_cents=18000, starts_on=date(2026, 11, 25),
     )  # fmt: skip
     await jd.send_weekly_digests(now=SUN)
     assert [u for u, _ in sent] == [a.id]  # b não ativou

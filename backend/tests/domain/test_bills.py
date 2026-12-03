@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 
 from app.domain.accounts.access import use_account, visible_account
 from app.domain.accounts.models import Account
+from app.domain.bills.models import Bill
 from app.domain.bills.recurrence import (
     Recurrence,
     every_n_months,
@@ -13,22 +14,26 @@ from app.domain.bills.recurrence import (
     monthly,
     yearly,
 )
-from app.domain.bills.service import create_bill, list_bills
+from app.domain.bills.service import list_bills
 from app.domain.cards.service import invoice_remaining, register_card_purchase
 from app.domain.errors import DomainError
 from app.domain.payments import pay_bill, pay_invoice
 from app.domain.transactions.models import Transaction
 from app.domain.transactions.service import account_balance, list_transactions
-from tests.factories import category_id, make_account, make_card, make_family, make_user
+from tests.factories import (
+    category_id,
+    make_account,
+    make_bill,
+    make_card,
+    make_family,
+    make_user,
+)
 
 DUE = date(2026, 11, 20)
 
 
 async def _bill(session, user, amount=12_000, **kw):
-    return await create_bill(
-        session, actor_id=user.id, space_id=user.default_space_id, description="Luz",
-        amount_cents=amount, due_on=DUE, **kw,
-    )  # fmt: skip
+    return await make_bill(session, user, amount_cents=amount, due_on=DUE, **kw)
 
 
 async def _tx_count(session) -> int:
@@ -72,28 +77,21 @@ def test_recurrence_json_roundtrip():
 
 
 # ---- contas a pagar ----
-async def test_create_bill_validates_and_stores_recurrence(session):
-    a, b = await make_user(session, "a@x.com"), await make_user(session, "b@x.com")
-    sp = a.default_space_id
-    cat = await category_id(session, sp, "Contas da casa")
-    bill = await _bill(
-        session, a, category_id=cat, recurrence=monthly(31), responsible_user_id=a.id
-    )
-    assert (bill.kind, bill.status, bill.amount_cents) == ("manual", "open", 12_000)
-    assert bill.recurrence_rule == {"kind": "monthly", "day": 31, "month": None, "n": 1}
-    with pytest.raises(DomainError, match="amount_must_be_positive"):
-        await _bill(session, a, amount=0)
-    with pytest.raises(DomainError, match="invalid_category"):
-        await _bill(session, a, category_id=await category_id(session, b.default_space_id))
-    with pytest.raises(DomainError, match="invalid_responsible"):
-        await _bill(session, a, responsible_user_id=b.id)
-    with pytest.raises(HTTPException) as e:
-        await create_bill(
-            session, actor_id=b.id, space_id=sp, description="x", amount_cents=1, due_on=DUE
-        )  # fmt: skip
-    assert e.value.status_code == 404
-    assert [x.id for x in await list_bills(session, viewer_id=a.id, space_id=sp)] == [bill.id]
-    assert await list_bills(session, viewer_id=a.id, space_id=sp, status="paid") == []
+async def test_pay_bill_is_only_for_loan_installments(session):
+    a = await make_user(session, "a@x.com")
+    acc = await make_account(session, a.default_space_id, initial=100_000)
+    plain = Bill(
+        space_id=a.default_space_id, kind="manual", description="x", amount_cents=100, due_on=DUE
+    )  # conta comum: agora só checklist, sem pagamento com lançamento
+    session.add(plain)
+    await session.commit()
+    with pytest.raises(DomainError, match="use_checklist"):
+        await pay_bill(session, actor_id=a.id, bill_id=plain.id, account_id=acc.id, paid_on=DUE)
+    own = await _bill(session, a)  # parcela de financiamento: paga e lança
+    tx = await pay_bill(session, actor_id=a.id, bill_id=own.id, account_id=acc.id, paid_on=DUE)
+    assert tx.bill_id == own.id
+    listed = await list_bills(session, viewer_id=a.id, space_id=a.default_space_id, status="paid")
+    assert [x.id for x in listed] == [own.id]
 
 
 async def test_pay_bill_creates_expense_on_account(session):
@@ -320,9 +318,7 @@ async def test_family_bill_paid_from_personal_account_stays_in_family_space(sess
     w, h = await make_user(session, "w@x.com"), await make_user(session, "h@x.com")
     fam = await make_family(session, w, h)
     mine = await make_account(session, w.default_space_id, name="Itaú pessoal", initial=50_000)
-    bill = await create_bill(
-        session, actor_id=w.id, space_id=fam.id, description="Luz", amount_cents=12_000, due_on=DUE
-    )  # fmt: skip
+    bill = await make_bill(session, w, space_id=fam.id, amount_cents=12_000, due_on=DUE)
     tx = await pay_bill(
         session, actor_id=w.id, bill_id=bill.id, account_id=mine.id, paid_on=DUE
     )  # fmt: skip

@@ -9,7 +9,6 @@ from sqlalchemy import func, select
 
 from app.domain.accounts.models import Account
 from app.domain.bills.models import Bill
-from app.domain.bills.service import create_bill
 from app.domain.budgets.models import Budget, BudgetAlertSent
 from app.domain.budgets.service import evaluate_thresholds, set_budget
 from app.domain.cards.models import CreditCard, Invoice
@@ -22,7 +21,16 @@ from app.domain.spaces.models import Space, SpaceMember
 from app.domain.transactions.models import Transaction
 from app.domain.transactions.service import create_transaction, list_transactions
 from app.domain.users.models import User
-from tests.factories import PWD, auth, category_id, make_account, make_card, make_family, make_user
+from tests.factories import (
+    PWD,
+    auth,
+    category_id,
+    make_account,
+    make_bill,
+    make_card,
+    make_family,
+    make_user,
+)
 
 D = date(2026, 11, 10)
 
@@ -95,9 +103,7 @@ async def test_delete_account_anonymizes_family_transactions(client, session):
     await contribute(
         session, actor_id=a_id, goal_id=goal.id, from_account_id=acc_a.id, amount_cents=1_000, on=D
     )  # fmt: skip
-    bill = await create_bill(
-        session, actor_id=a_id, space_id=pa, description="Luz", amount_cents=2_000, due_on=D
-    )  # fmt: skip
+    bill = await make_bill(session, a, space_id=pa, amount_cents=2_000, due_on=D)
     await pay_bill(session, actor_id=a_id, bill_id=bill.id, account_id=acc_a.id, paid_on=D)
     await set_budget(session, actor_id=a_id, space_id=pa, month=D, limit_cents=5_000)
     assert await evaluate_thresholds(session, pa, D)  # grava alertas enviados

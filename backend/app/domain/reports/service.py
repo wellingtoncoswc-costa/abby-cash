@@ -11,6 +11,7 @@ from app.domain.accounts.models import Account
 from app.domain.bills.models import Bill
 from app.domain.budgets.service import EFFECTIVE_ON
 from app.domain.categories.models import Category
+from app.domain.recurring.checklist import pending_occurrences
 from app.domain.spaces.access import require_member
 from app.domain.transactions.models import Transaction as T
 from app.domain.transactions.service import MERCHANT_LABEL, Filters, _filtered
@@ -206,6 +207,12 @@ async def overview(
          "due_on": due, "amount_cents": int(a)}
         for kind, i, d, due, a in ups if a > 0
     ]  # fmt: skip
+    upcoming += [
+        {"kind": "bill", "id": o.item_id, "description": o.description, "due_on": o.due_on,
+         "amount_cents": o.amount_cents}
+        for o in await pending_occurrences(session, [sid], today, today + timedelta(days=30))
+    ]  # fmt: skip
+    upcoming.sort(key=lambda u: (u["due_on"], u["description"]))
     return {
         "totals": totals, "previous": previous, "by_category": by_category,
         "by_merchant": by_merchant, "by_account": by_account, "by_day": by_day,

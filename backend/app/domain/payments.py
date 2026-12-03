@@ -22,7 +22,8 @@ async def pay_bill(
     paid_on: date, amount_cents: int | None = None, origin: str = "web",
     source_message_id: str | None = None,
 ) -> Transaction:  # fmt: skip
-    """Quita (ou paga parte de) uma conta a pagar: despesa na conta de origem, que é obrigatória."""
+    """Quita (ou paga parte de) uma parcela de financiamento/consórcio: despesa na conta de origem,
+    que é obrigatória."""
     if account_id is None:
         raise DomainError("source_account_required")
     bill = await session.get(Bill, bill_id)
@@ -32,6 +33,8 @@ async def pay_bill(
     await session.refresh(bill, with_for_update=True)
     if bill.kind != "manual":
         raise DomainError("use_pay_invoice")
+    if bill.loan_id is None:  # conta a pagar comum é só checklist (sem lançamento)
+        raise DomainError("use_checklist")
     if bill.settled_historical_at is not None:
         raise DomainError("bill_already_paid")
     await use_account(session, actor_id, account_id)

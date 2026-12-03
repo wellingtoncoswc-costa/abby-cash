@@ -13,7 +13,7 @@ from app.core.serialize import row
 from app.domain.accounts.models import Account
 from app.domain.attachments import Attachment, remove_files
 from app.domain.audit import AuditLog, audit
-from app.domain.bills.models import Bill, BillRecurrenceSkip, BillReminderSent
+from app.domain.bills.models import Bill, BillReminderSent
 from app.domain.budgets.models import Budget, BudgetAlertSent, BudgetCategory
 from app.domain.cards.models import CreditCard, Invoice
 from app.domain.cards.service import sync_invoice_bill
@@ -24,7 +24,7 @@ from app.domain.goals.models import Goal
 from app.domain.investments.models import Investment, InvestmentMovement
 from app.domain.loans.models import Loan
 from app.domain.pockets.models import Pocket, PocketMovement, PocketYieldPosting
-from app.domain.recurring.models import RecurringItem, RecurringPosting
+from app.domain.recurring.models import RecurringCheck, RecurringItem, RecurringReminderSent
 from app.domain.spaces.models import Space, SpaceInvite, SpaceMember
 from app.domain.transactions.models import Transaction
 from app.domain.users.models import RefreshToken, SignupInvite, User
@@ -167,7 +167,10 @@ async def _purge_space(session: AsyncSession, space_id: Any) -> list[str]:
     )  # ponytail: movimento de outro espaço em conta deste some junto; tornar account_id opcional
     await session.execute(delete(Investment).where(Investment.space_id == space_id))
     items = select(RecurringItem.id).where(RecurringItem.space_id == space_id)
-    await session.execute(delete(RecurringPosting).where(RecurringPosting.item_id.in_(items)))
+    await session.execute(delete(RecurringCheck).where(RecurringCheck.item_id.in_(items)))
+    await session.execute(
+        delete(RecurringReminderSent).where(RecurringReminderSent.item_id.in_(items))
+    )
     await session.execute(delete(RecurringItem).where(RecurringItem.space_id == space_id))
     await session.execute(delete(Transaction).where(Transaction.space_id == space_id))
     for inv_id in foreign_invoices:
@@ -185,7 +188,6 @@ async def _purge_space(session: AsyncSession, space_id: Any) -> list[str]:
     await session.execute(delete(Budget).where(Budget.space_id == space_id))
     await session.execute(delete(Goal).where(Goal.space_id == space_id))
     await session.execute(delete(BillReminderSent).where(BillReminderSent.bill_id.in_(bills)))
-    await session.execute(delete(BillRecurrenceSkip).where(BillRecurrenceSkip.space_id == space_id))
     await session.execute(delete(Bill).where(Bill.space_id == space_id))
     await session.execute(delete(Loan).where(Loan.space_id == space_id))
     await session.execute(delete(Invoice).where(Invoice.card_id.in_(cards)))
@@ -228,6 +230,11 @@ async def delete_account(session: AsyncSession, user: User) -> None:
     )
     await session.execute(
         update(Bill).where(Bill.responsible_user_id == uid).values(responsible_user_id=None)
+    )
+    await session.execute(
+        update(RecurringItem)
+        .where(RecurringItem.responsible_user_id == uid)
+        .values(responsible_user_id=None)
     )
     await session.execute(delete(BillReminderSent).where(BillReminderSent.user_id == uid))
     await session.execute(delete(SpaceMember).where(SpaceMember.user_id == uid))

@@ -3,10 +3,10 @@ from datetime import date, timedelta
 from sqlalchemy import select
 
 from app.core.dates import local_today
-from app.domain.bills.service import create_bill
 from app.domain.cards.service import register_card_purchase
 from app.domain.goals.service import contribute, create_goal
 from app.domain.payments import pay_invoice
+from app.domain.recurring.service import create_item
 from app.domain.transactions.models import Transaction
 from app.domain.transactions.service import account_balance, create_transaction
 from tests.factories import auth, category_id, make_account, make_card, make_user
@@ -178,10 +178,11 @@ async def test_huge_values_and_upcoming(client, session):
     assert j["totals"]["expense_cents"] == 3 * 10**12
     assert j["by_category"][0]["share_bp"] == 10_000
     today = local_today(a.tz)
-    await create_bill(session, actor_id=a.id, space_id=sp, description="Luz", amount_cents=9_000,
-                      due_on=today + timedelta(days=5))  # fmt: skip
-    await create_bill(session, actor_id=a.id, space_id=sp, description="Longe", amount_cents=1,
-                      due_on=today + timedelta(days=40))  # fmt: skip
+    for name, cents, days in (("Luz", 9_000, 5), ("Longe", 1, 40)):
+        await create_item(
+            session, actor_id=a.id, space_id=sp, type="expense", description=name,
+            amount_cents=cents, starts_on=today + timedelta(days=days),
+        )  # fmt: skip
     up = (await _get(client, a, RANGE)).json()["upcoming"]
     assert [(u["kind"], u["description"], u["amount_cents"]) for u in up] == [
         ("bill", "Luz", 9_000)

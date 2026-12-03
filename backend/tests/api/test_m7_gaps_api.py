@@ -225,33 +225,10 @@ async def test_account_card_edit_delete(client, session):
     assert {"account.update", "account.delete", "card.update", "card.delete"} <= acts
 
 
-async def test_bill_and_goal_edit_delete(client, session):
+async def test_goal_edit_delete(client, session):
     a, b = await make_user(session, "a@x.com"), await make_user(session, "b@x.com")
     h, hb, sp = auth(a), auth(b), str(a.default_space_id)
     acc = await make_account(session, a.default_space_id, initial=100_000)
-    bill = (await client.post(f"/spaces/{sp}/bills", headers=h, json={
-        "description": "Luz", "amount_cents": 5000, "due_on": "2026-12-10"})).json()  # fmt: skip
-    r = await client.patch(
-        f"/bills/{bill['id']}",
-        headers=h,
-        json={"amount_cents": 6000, "due_on": "2026-12-12", "description": "Luz+"},
-    )
-    assert (r.json()["amount_cents"], r.json()["due_on"]) == (6000, "2026-12-12")
-    assert (
-        await client.patch(f"/bills/{bill['id']}", headers=hb, json={"amount_cents": 1})
-    ).status_code == 404
-    assert (await client.delete(f"/bills/{bill['id']}", headers=hb)).status_code == 404
-    assert (
-        await client.patch(f"/bills/{bill['id']}", headers=h, json={"amount_cents": 0})
-    ).status_code == 422
-    paid = (await client.post(f"/spaces/{sp}/bills", headers=h, json={
-        "description": "Net", "amount_cents": 3000, "due_on": "2026-12-10"})).json()  # fmt: skip
-    await client.post(f"/bills/{paid['id']}/payments", headers=h, json={"account_id": str(acc.id)})
-    for call in (client.patch(f"/bills/{paid['id']}", headers=h, json={"amount_cents": 1}),
-                 client.delete(f"/bills/{paid['id']}", headers=h)):  # fmt: skip
-        r = await call
-        assert (r.status_code, r.json()) == (422, {"detail": "bill_not_editable"})
-    assert (await client.delete(f"/bills/{bill['id']}", headers=h)).status_code == 204
     # metas
     goal = (
         await client.post(
@@ -294,7 +271,7 @@ async def test_bill_and_goal_edit_delete(client, session):
     ).json()
     assert (await client.delete(f"/goals/{fresh['id']}", headers=h)).status_code == 204
     acts = set(await session.scalars(select(AuditLog.action)))
-    assert {"bill.update", "bill.delete", "goal.update", "goal.delete"} <= acts
+    assert {"goal.update", "goal.delete"} <= acts
 
 
 async def test_admin_signup_invite(client, session):

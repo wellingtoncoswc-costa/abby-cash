@@ -16,6 +16,7 @@ from app.domain.bills.models import Bill
 from app.domain.budgets.models import Budget
 from app.domain.budgets.service import month_spending
 from app.domain.categories.models import Category
+from app.domain.recurring.checklist import pending_occurrences
 from app.domain.spaces.models import SpaceMember
 from app.domain.transactions.models import Transaction
 from app.domain.users.models import User
@@ -71,10 +72,14 @@ async def build_digest(session: AsyncSession, user_id: UUID, today: date) -> str
             .order_by(Bill.due_on)
         )
     ).all()  # fmt: skip
-    if bills:
+    occs = await pending_occurrences(session, spaces, today, today + timedelta(days=7))
+    if bills or occs:
         lines.append("Contas dos próximos 7 dias:")
         lines += [
             f"• {b.description} {format_brl(b.amount_cents)} — {b.due_on:%d/%m}" for b in bills
+        ]
+        lines += [
+            f"• {o.description} {format_brl(o.amount_cents)} — {o.due_on:%d/%m}" for o in occs
         ]
     return "\n".join(lines)
 
