@@ -565,8 +565,7 @@ export interface paths {
         /** List */
         get: operations["list__spaces__space_id__bills_get"];
         put?: never;
-        /** Create */
-        post: operations["create_spaces__space_id__bills_post"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -605,24 +604,6 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
-        trace?: never;
-    };
-    "/bills/{bill_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete */
-        delete: operations["delete_bills__bill_id__delete"];
-        options?: never;
-        head?: never;
-        /** Patch */
-        patch: operations["patch_bills__bill_id__patch"];
         trace?: never;
     };
     "/spaces/{space_id}/budgets/{month}": {
@@ -1006,23 +987,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/spaces/{space_id}/recurring/projection": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Projection */
-        get: operations["projection_spaces__space_id__recurring_projection_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/spaces/{space_id}/recurring/{item_id}": {
         parameters: {
             query?: never;
@@ -1039,6 +1003,41 @@ export interface paths {
         head?: never;
         /** Patch */
         patch: operations["patch_spaces__space_id__recurring__item_id__patch"];
+        trace?: never;
+    };
+    "/spaces/{space_id}/recurring/checklist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Checklist */
+        get: operations["checklist_spaces__space_id__recurring_checklist_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{space_id}/recurring/{item_id}/checks/{due_on}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Check */
+        put: operations["check_spaces__space_id__recurring__item_id__checks__due_on__put"];
+        post?: never;
+        /** Uncheck */
+        delete: operations["uncheck_spaces__space_id__recurring__item_id__checks__due_on__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/spaces/{space_id}/loans": {
@@ -1560,23 +1559,6 @@ export interface components {
             /** Balance Cents */
             balance_cents: number;
         };
-        /** BillIn */
-        BillIn: {
-            /** Description */
-            description: string;
-            /** Amount Cents */
-            amount_cents: number;
-            /**
-             * Due On
-             * Format: date
-             */
-            due_on: string;
-            /** Category Id */
-            category_id?: string | null;
-            /** Responsible User Id */
-            responsible_user_id?: string | null;
-            recurrence?: components["schemas"]["RecurrenceIn"] | null;
-        };
         /** BillOut */
         BillOut: {
             /**
@@ -1625,19 +1607,6 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
-        };
-        /** BillPatch */
-        BillPatch: {
-            /** Description */
-            description?: string | null;
-            /** Amount Cents */
-            amount_cents?: number | null;
-            /** Due On */
-            due_on?: string | null;
-            /** Category Id */
-            category_id?: string | null;
-            /** Responsible User Id */
-            responsible_user_id?: string | null;
         };
         /** BudgetCategoryOut */
         BudgetCategoryOut: {
@@ -1872,6 +1841,90 @@ export interface components {
             daily_pct: string;
             /** Annual Pct */
             annual_pct: string;
+        };
+        /** CheckIn */
+        CheckIn: {
+            /** Paid Amount Cents */
+            paid_amount_cents?: number | null;
+            /** Paid On */
+            paid_on?: string | null;
+        };
+        /** CheckOut */
+        CheckOut: {
+            /**
+             * Item Id
+             * Format: uuid
+             */
+            item_id: string;
+            /**
+             * Due On
+             * Format: date
+             */
+            due_on: string;
+            /** Paid Amount Cents */
+            paid_amount_cents: number;
+            /**
+             * Paid On
+             * Format: date
+             */
+            paid_on: string;
+        };
+        /** ChecklistOut */
+        ChecklistOut: {
+            /**
+             * Month
+             * Format: date
+             */
+            month: string;
+            expense: components["schemas"]["ChecklistSectionOut"];
+            income: components["schemas"]["ChecklistSectionOut"];
+        };
+        /** ChecklistRowOut */
+        ChecklistRowOut: {
+            /**
+             * Item Id
+             * Format: uuid
+             */
+            item_id: string;
+            /** Description */
+            description: string;
+            /** Category Id */
+            category_id: string | null;
+            /**
+             * Due On
+             * Format: date
+             */
+            due_on: string;
+            /** Amount Cents */
+            amount_cents: number;
+            /** Paid Amount Cents */
+            paid_amount_cents: number | null;
+            /** Paid On */
+            paid_on: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "paid" | "overdue";
+        };
+        /** ChecklistSectionOut */
+        ChecklistSectionOut: {
+            /** Items */
+            items: components["schemas"]["ChecklistRowOut"][];
+            totals: components["schemas"]["ChecklistTotalsOut"];
+        };
+        /** ChecklistTotalsOut */
+        ChecklistTotalsOut: {
+            /** Expected Cents */
+            expected_cents: number;
+            /** Paid Cents */
+            paid_cents: number;
+            /** Remaining Cents */
+            remaining_cents: number;
+            /** Count */
+            count: number;
+            /** Paid Count */
+            paid_count: number;
         };
         /** CodeIn */
         CodeIn: {
@@ -2722,31 +2775,6 @@ export interface components {
             /** Commitment Bp */
             commitment_bp: number | null;
         };
-        /** ProjectionMonthOut */
-        ProjectionMonthOut: {
-            /**
-             * Month
-             * Format: date
-             */
-            month: string;
-            /** Income Cents */
-            income_cents: number;
-            /** Expense Cents */
-            expense_cents: number;
-            /** Expense Loans Cents */
-            expense_loans_cents: number;
-            /** Net Cents */
-            net_cents: number;
-            /** Projected Balance Cents */
-            projected_balance_cents: number;
-        };
-        /** ProjectionOut */
-        ProjectionOut: {
-            /** Months */
-            months: components["schemas"]["ProjectionMonthOut"][];
-            /** Upcoming */
-            upcoming: components["schemas"]["UpcomingOut"][];
-        };
         /** ProjectionsOut */
         ProjectionsOut: {
             /** Current Balance Cents */
@@ -2785,23 +2813,6 @@ export interface components {
             /** Category Id */
             category_id?: string | null;
         };
-        /** RecurrenceIn */
-        RecurrenceIn: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "monthly" | "yearly" | "every_n_months";
-            /** Day */
-            day: number;
-            /** Month */
-            month?: number | null;
-            /**
-             * N
-             * @default 1
-             */
-            n: number;
-        };
         /** RecurringIn */
         RecurringIn: {
             /**
@@ -2813,14 +2824,9 @@ export interface components {
             description: string;
             /** Amount Cents */
             amount_cents: number;
-            /**
-             * Account Id
-             * Format: uuid
-             */
-            account_id: string;
             /** Category Id */
             category_id?: string | null;
-            rule: components["schemas"]["RuleIn"];
+            rule?: components["schemas"]["RuleIn"] | null;
             /**
              * Starts On
              * Format: date
@@ -2828,6 +2834,8 @@ export interface components {
             starts_on: string;
             /** Ends On */
             ends_on?: string | null;
+            /** Responsible User Id */
+            responsible_user_id?: string | null;
         };
         /** RecurringOut */
         RecurringOut: {
@@ -2847,17 +2855,12 @@ export interface components {
             description: string;
             /** Amount Cents */
             amount_cents: number;
-            /**
-             * Account Id
-             * Format: uuid
-             */
-            account_id: string;
             /** Category Id */
             category_id: string | null;
             /** Rule */
             rule: {
                 [key: string]: unknown;
-            };
+            } | null;
             /**
              * Starts On
              * Format: date
@@ -2867,6 +2870,8 @@ export interface components {
             ends_on: string | null;
             /** Active */
             active: boolean;
+            /** Responsible User Id */
+            responsible_user_id: string | null;
             /** Next Due On */
             next_due_on: string | null;
         };
@@ -2876,8 +2881,6 @@ export interface components {
             description?: string | null;
             /** Amount Cents */
             amount_cents?: number | null;
-            /** Account Id */
-            account_id?: string | null;
             /** Category Id */
             category_id?: string | null;
             rule?: components["schemas"]["RuleIn"] | null;
@@ -2885,6 +2888,8 @@ export interface components {
             ends_on?: string | null;
             /** Active */
             active?: boolean | null;
+            /** Responsible User Id */
+            responsible_user_id?: string | null;
         };
         /** RegisterIn */
         RegisterIn: {
@@ -3089,27 +3094,6 @@ export interface components {
             due_on: string;
             /** Amount Cents */
             amount_cents: number;
-        };
-        /** UpcomingOut */
-        UpcomingOut: {
-            /**
-             * Due On
-             * Format: date
-             */
-            due_on: string;
-            /** Description */
-            description: string;
-            /** Type */
-            type: string;
-            /** Amount Cents */
-            amount_cents: number;
-            /**
-             * Account Id
-             * Format: uuid
-             */
-            account_id: string;
-            /** Account Name */
-            account_name: string;
         };
         /** ValidationError */
         ValidationError: {
@@ -4498,43 +4482,6 @@ export interface operations {
             };
         };
     };
-    create_spaces__space_id__bills_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                space_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BillIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BillOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     pay_bills__bill_id__payments_post: {
         parameters: {
             query?: never;
@@ -4596,76 +4543,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TransactionOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_bills__bill_id__delete: {
-        parameters: {
-            query?: {
-                series?: boolean;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                bill_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    patch_bills__bill_id__patch: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                bill_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BillPatch"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BillOut"];
                 };
             };
             /** @description Validation Error */
@@ -5695,39 +5572,6 @@ export interface operations {
             };
         };
     };
-    projection_spaces__space_id__recurring_projection_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                space_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectionOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     delete_spaces__space_id__recurring__item_id__delete: {
         parameters: {
             query?: never;
@@ -5786,6 +5630,113 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RecurringOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    checklist_spaces__space_id__recurring_checklist_get: {
+        parameters: {
+            query: {
+                month: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                space_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChecklistOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_spaces__space_id__recurring__item_id__checks__due_on__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                space_id: string;
+                item_id: string;
+                due_on: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CheckIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    uncheck_spaces__space_id__recurring__item_id__checks__due_on__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                space_id: string;
+                item_id: string;
+                due_on: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

@@ -12,6 +12,23 @@ const routes: Record<string, (init: RequestInit) => Response> = {
   '/accounts': () => J([{ id: 'a1', space_id: SP, type: 'checking', name: 'Nubank', initial_balance_cents: 100000, institution: 'nubank', balance_cents: 100000, pockets_cents: 0, available_cents: 100000 }]),
   [`/spaces/${SP}/bills`]: () => J([{ id: 'b1', space_id: SP, kind: 'bill', description: 'Aluguel', amount_cents: 150000, due_on: '2026-12-05', status: 'open', invoice_id: null }]),
   [`/spaces/${SP}/goals`]: () => J([]),
+  [`/spaces/${SP}/recurring/checklist`]: () => J({
+    month: '2026-12-01',
+    expense: {
+      items: [
+        { item_id: 'r1', description: 'Aluguel', category_id: null, due_on: '2026-12-05', amount_cents: 150000, paid_amount_cents: null, paid_on: null, status: 'pending' },
+        { item_id: 'r2', description: 'Luz', category_id: null, due_on: '2026-12-10', amount_cents: 12000, paid_amount_cents: 11000, paid_on: '2026-12-02', status: 'paid' },
+      ],
+      totals: { expected_cents: 162000, paid_cents: 11000, remaining_cents: 150000, count: 2, paid_count: 1 },
+    },
+    income: {
+      items: [{ item_id: 'r3', description: 'Salário', category_id: null, due_on: '2026-12-05', amount_cents: 500000, paid_amount_cents: null, paid_on: null, status: 'pending' }],
+      totals: { expected_cents: 500000, paid_cents: 0, remaining_cents: 500000, count: 1, paid_count: 0 },
+    },
+  }),
+  [`/spaces/${SP}/recurring/r1/checks/2026-12-05`]: () => J({ item_id: 'r1', due_on: '2026-12-05', paid_amount_cents: 150000, paid_on: '2026-12-03' }),
+  [`/spaces/${SP}/recurring/r2/checks/2026-12-10`]: () => new Response(null, { status: 204 }),
+  [`/spaces/${SP}/recurring`]: () => J({ id: 'r9' }, 201),
   '/channels': () => J([]),
   '/me': () => J({ id: 'u1', name: 'Ana', email: 'a@x.com', tz: 'America/Sao_Paulo', default_space_id: SP, preferred_channel: null, reminder_time: '09:00:00', weekly_digest: false, is_admin: false, totp_enabled: false }),
   [`/spaces/${SP}/categories`]: () => J([{ id: 'c1', space_id: SP, kind: 'expense', name: 'Mercado', icon: null, color: null }]),
@@ -48,15 +65,20 @@ test('painel mostra valores em R$ e pede teto', async () => {
   expect(within(screen.getByRole('group', { name: 'Espaço' })).getByRole('button', { name: 'Pessoal', pressed: true })).toBeInTheDocument()
 })
 
-test('pagar conta exige conta de origem', async () => {
-  go('/contas')
-  await userEvent.click(await screen.findByRole('button', { name: 'Pagar' }))
-  const confirm = screen.getByRole('button', { name: 'Confirmar pagamento' })
+const FATURA = { id: 'i1', card_id: 'k1', closing_on: '2026-08-05', due_on: '2026-08-12', total_cents: 20000, paid_cents: 0, remaining_cents: 20000, status: 'open' }
+
+test('pagar fatura exige conta de origem', async () => {
+  routes['/cards/k1/invoices'] = () => J([FATURA])
+  routes['/invoices/i1'] = () => J({ ...FATURA, statement: { items: [], private_total_cents: 0, total_cents: 20000 } })
+  routes['/invoices/i1/payments'] = () => J({ id: 'tx1' }, 201)
+  go('/cartoes')
+  await userEvent.click(await screen.findByRole('button', { name: /Fatura 05\/08\/2026/ }))
+  const confirm = await screen.findByRole('button', { name: 'Confirmar pagamento' })
   expect(confirm).toBeDisabled()
   await userEvent.selectOptions(screen.getByLabelText('Pagar com a conta'), 'a1')
   expect(confirm).toBeEnabled()
   await userEvent.click(confirm)
-  const post = calls.find(([u]) => u === '/bills/b1/payments')!
+  const post = calls.find(([u]) => u === '/invoices/i1/payments')!
   expect(JSON.parse(post[1].body as string).account_id).toBe('a1')
 })
 
@@ -205,8 +227,6 @@ test('painel: meta batida ganha o selo', async () => {
   expect(await screen.findByText('Meta batida')).toBeInTheDocument()
   routes[`/spaces/${SP}/goals`] = () => J([])
 })
-
-const FATURA = { id: 'i1', card_id: 'k1', closing_on: '2026-08-05', due_on: '2026-08-12', total_cents: 20000, paid_cents: 0, remaining_cents: 20000, status: 'open' }
 
 test('fatura antiga: marcar como paga antes do cadastro e desfazer', async () => {
   routes['/cards/k1/invoices'] = () => J([FATURA])
@@ -453,73 +473,69 @@ test('lançamentos: salvar um lançamento envia e fecha o modal', async () => {
   delete routes['/spaces/s1/transactions']
 })
 
-const FIXO = { id: 'r1', space_id: SP, type: 'expense', description: 'Aluguel', amount_cents: 150000, account_id: 'a1', category_id: null, rule: { kind: 'monthly', day: 5, month: null, n: 1 }, starts_on: '2026-11-01', ends_on: null, active: true, next_due_on: '2026-12-05' }
-
-test('contas a pagar: fixas e recorrentes aparecem em cards com a conta', async () => {
-  routes[`/spaces/${SP}/recurring`] = () => J([FIXO])
-  routes[`/spaces/${SP}/bills`] = () => J([])
+test('contas a pagar: checklist do mês com dashboard de previsto, pago e falta', async () => {
   go('/contas')
-  const card = within((await screen.findByRole('heading', { name: 'Aluguel' })).closest('section')!)
-  expect(await card.findByText('Sai de Nubank')).toBeInTheDocument()
-  expect(card.getByText(/Próxima data: 05\/12\/2026/)).toBeInTheDocument()
-  expect(card.getByText(/fixo, sem término/)).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Nova conta ou receita' })).toBeInTheDocument()
+  expect(await screen.findByText('Aluguel')).toBeInTheDocument()
+  expect(screen.getByText('Luz')).toBeInTheDocument()
+  const dash = within(screen.getByRole('region', { name: 'Resumo do mês' }))
+  expect(dash.getByText('R$ 1.620,00')).toBeInTheDocument() // previsto
+  expect(dash.getByText('R$ 110,00')).toBeInTheDocument() // já pago
+  expect(dash.getByText('R$ 1.500,00')).toBeInTheDocument() // falta pagar
+  expect(dash.getByText('1 de 2 pagos')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('tab', { name: 'A receber' }))
+  expect(await screen.findByText('Salário')).toBeInTheDocument()
+  expect(screen.queryByText('Aluguel')).not.toBeInTheDocument()
+  expect(screen.getByText('0 de 1 pagos')).toBeInTheDocument()
 })
 
-async function abrirNovaConta() {
-  await userEvent.click(await screen.findByRole('button', { name: 'Nova conta ou receita' }))
-  return within(await screen.findByRole('dialog', { name: 'Nova conta ou receita' }))
-}
-const setDate = async (el: HTMLElement, v: string) => { await userEvent.clear(el); await userEvent.type(el, v) }
-
-test('contas a pagar: despesa única vira conta a pagar avulsa', async () => {
-  routes[`/spaces/${SP}/bills`] = (init) => (init.method === 'POST' ? J({ id: 'b9' }, 201) : J([]))
-  routes[`/spaces/${SP}/recurring`] = () => J([])
+test('contas a pagar: marcar como paga chama a API sem conta de origem', async () => {
   go('/contas')
-  const dlg = await abrirNovaConta()
-  expect(dlg.queryByLabelText('Sai de')).toBeNull() // conta única não precisa de conta
-  await userEvent.type(dlg.getByLabelText('Descrição'), 'Dentista')
-  await userEvent.type(dlg.getByLabelText('Valor (R$)'), '300,00')
-  await setDate(dlg.getByLabelText('Vencimento'), '2026-12-10')
-  await userEvent.click(dlg.getByRole('button', { name: 'Salvar' }))
-  const post = calls.find(([u, i]) => u === `/spaces/${SP}/bills` && i.method === 'POST')!
-  expect(JSON.parse(post[1].body as string)).toMatchObject({ description: 'Dentista', amount_cents: 30000, due_on: '2026-12-10' })
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  routes[`/spaces/${SP}/bills`] = () => J([])
+  await userEvent.click(await screen.findByRole('checkbox', { name: /Aluguel/ }))
+  expect(screen.queryByText(/Sai de|Entra em|Pagar com a conta/)).not.toBeInTheDocument()
+  await userEvent.click(await screen.findByRole('button', { name: 'Marcar como pago' }))
+  await waitFor(() => expect(calls.some(([u, i]) => u === `/spaces/${SP}/recurring/r1/checks/2026-12-05` && i.method === 'PUT')).toBe(true))
+  const put = calls.find(([u, i]) => u.endsWith('/r1/checks/2026-12-05') && i.method === 'PUT')!
+  expect(JSON.parse(put[1].body as string)).toMatchObject({ paid_amount_cents: 150000 })
+  expect(put[1].body as string).not.toContain('account_id')
 })
 
-test('contas a pagar: despesa que repete, sem término, é fixa e pede "Sai de"', async () => {
-  routes[`/spaces/${SP}/recurring`] = (init) => (init.method === 'POST' ? J(FIXO, 201) : J([]))
+test('contas a pagar: desmarcar uma conta paga chama DELETE', async () => {
   go('/contas')
-  const dlg = await abrirNovaConta()
+  await userEvent.click(await screen.findByRole('checkbox', { name: /Luz/ }))
+  await waitFor(() => expect(calls.some(([u, i]) => u === `/spaces/${SP}/recurring/r2/checks/2026-12-10` && i.method === 'DELETE')).toBe(true))
+})
+
+test('contas a pagar: cadastro com início e término opcional, sem conta', async () => {
+  go('/contas')
+  await userEvent.click(await screen.findByRole('button', { name: 'Nova conta' }))
+  const dlg = within(await screen.findByRole('dialog', { name: 'Nova conta' }))
+  await userEvent.type(dlg.getByLabelText('Descrição'), 'Internet')
+  await userEvent.type(dlg.getByLabelText('Valor (R$)'), '99,90')
   await userEvent.selectOptions(dlg.getByLabelText('Repetição'), 'monthly')
-  expect(dlg.getByLabelText('Sai de')).toBeInTheDocument()
-  await userEvent.type(dlg.getByLabelText('Descrição'), 'Aluguel')
-  await userEvent.type(dlg.getByLabelText('Valor (R$)'), '1500,00')
-  await setDate(dlg.getByLabelText('Início'), '2026-12-05')
-  await userEvent.selectOptions(dlg.getByLabelText('Sai de'), 'a1')
+  expect(dlg.getByLabelText('Início')).toBeInTheDocument()
+  expect(dlg.getByLabelText('Término (opcional)')).toBeInTheDocument()
+  expect(dlg.queryByLabelText(/Sai de|Entra em/)).toBeNull()
   await userEvent.click(dlg.getByRole('button', { name: 'Salvar' }))
+  await waitFor(() => expect(calls.some(([u, i]) => u === `/spaces/${SP}/recurring` && i.method === 'POST')).toBe(true))
   const post = calls.find(([u, i]) => u === `/spaces/${SP}/recurring` && i.method === 'POST')!
-  expect(JSON.parse(post[1].body as string)).toMatchObject({ type: 'expense', account_id: 'a1', starts_on: '2026-12-05', ends_on: null, rule: { kind: 'monthly', day: 5 } })
+  const body = JSON.parse(post[1].body as string)
+  expect(body).toMatchObject({ type: 'expense', description: 'Internet', amount_cents: 9990, ends_on: null, rule: { kind: 'monthly' } })
+  expect(body.account_id).toBeUndefined()
 })
 
-test('contas a pagar: receita com término é um período e pede "Entra em"', async () => {
-  routes[`/spaces/${SP}/recurring`] = (init) => (init.method === 'POST' ? J(FIXO, 201) : J([]))
+test('contas a receber: cadastro de receita única usa o tipo income', async () => {
   go('/contas')
-  const dlg = await abrirNovaConta()
-  await userEvent.selectOptions(dlg.getByLabelText('Tipo'), 'income')
-  expect(dlg.getByLabelText('Entra em')).toBeInTheDocument()
-  await userEvent.selectOptions(dlg.getByLabelText('Repetição'), 'every_n_months')
-  await userEvent.clear(dlg.getByLabelText('A cada quantos meses'))
-  await userEvent.type(dlg.getByLabelText('A cada quantos meses'), '3')
-  await userEvent.type(dlg.getByLabelText('Descrição'), 'Aluguel recebido')
-  await userEvent.type(dlg.getByLabelText('Valor (R$)'), '900,00')
-  await setDate(dlg.getByLabelText('Início'), '2026-12-15')
-  await setDate(dlg.getByLabelText('Término (vazio = fixo)'), '2027-12-15')
-  await userEvent.selectOptions(dlg.getByLabelText('Entra em'), 'a1')
+  await userEvent.click(await screen.findByRole('tab', { name: 'A receber' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Nova receita' }))
+  const dlg = within(await screen.findByRole('dialog', { name: 'Nova receita' }))
+  await userEvent.type(dlg.getByLabelText('Descrição'), 'Freela')
+  await userEvent.type(dlg.getByLabelText('Valor (R$)'), '800,00')
+  expect(dlg.getByLabelText('Vencimento')).toBeInTheDocument() // única: só vencimento, sem término
+  expect(dlg.queryByLabelText('Término (opcional)')).toBeNull()
   await userEvent.click(dlg.getByRole('button', { name: 'Salvar' }))
+  await waitFor(() => expect(calls.some(([u, i]) => u === `/spaces/${SP}/recurring` && i.method === 'POST')).toBe(true))
   const post = calls.find(([u, i]) => u === `/spaces/${SP}/recurring` && i.method === 'POST')!
-  expect(JSON.parse(post[1].body as string)).toMatchObject({ type: 'income', amount_cents: 90000, starts_on: '2026-12-15', ends_on: '2027-12-15', rule: { kind: 'every_n_months', day: 15, n: 3 } })
+  expect(JSON.parse(post[1].body as string)).toMatchObject({ type: 'income', amount_cents: 80000, rule: null, ends_on: null })
 })
 
 const mes = (m: string, extra: Record<string, number | null> = {}) => ({ month: m, income_fixed_cents: 500000, income_estimated_cents: 30000, expense_fixed_cents: 150000, expense_loans_cents: 80000, expense_cards_cents: 30000, expense_bills_cents: 10000, expense_estimated_cents: 60000, net_committed_cents: 230000, net_cents: 200000, projected_balance_committed_cents: 1230000, projected_balance_cents: 1200000, commitment_bp: 5400, ...extra })
@@ -555,7 +571,6 @@ test('projeções: esconder a estimativa muda os totais e o horizonte vai na API
 })
 
 test('/fixos antigo redireciona para Contas a pagar', async () => {
-  routes[`/spaces/${SP}/recurring`] = () => J([])
   go('/fixos')
-  expect(await screen.findByRole('heading', { name: 'Contas a pagar' })).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { name: 'Contas a pagar e a receber' })).toBeInTheDocument()
 })
