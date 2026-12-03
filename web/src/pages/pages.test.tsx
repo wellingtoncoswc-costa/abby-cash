@@ -323,14 +323,16 @@ test('investimentos: ação só edita o nome e o card pode ser excluído', async
   await waitFor(() => expect(calls.some(([u, i]) => u === '/investments/i1' && i.method === 'DELETE')).toBe(true))
 })
 
-test('investimentos: ativo com aportes não exclui e mostra o motivo', async () => {
+test('investimentos: excluir avisa que aportes e resgates saem do extrato', async () => {
   routes[`/spaces/${SP}/investments/dashboard`] = () => J(INV)
-  routes['/investments/i1'] = () => J({ detail: 'investment_has_history' }, 422)
-  vi.stubGlobal('confirm', () => true)
+  routes['/investments/i1'] = () => new Response(null, { status: 204 })
+  const ask = vi.fn(() => true)
+  vi.stubGlobal('confirm', ask)
   go('/investimentos')
   await userEvent.click(await screen.findByRole('button', { name: 'Editar ativo' }))
   await userEvent.click(screen.getByRole('button', { name: 'Excluir' }))
-  expect(await screen.findByText(/não pode ser excluído/)).toBeInTheDocument()
+  expect(ask).toHaveBeenCalledWith(expect.stringContaining('apagados do extrato'))
+  await waitFor(() => expect(calls.some(([u, i]) => u === '/investments/i1' && i.method === 'DELETE')).toBe(true))
 })
 
 test('investimentos: ativo recém-cadastrado aparece com o caminho para aportar', async () => {

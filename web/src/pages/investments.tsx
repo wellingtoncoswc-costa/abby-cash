@@ -140,7 +140,7 @@ function Ativo({ a }: { a: InvAsset }) {
       <Btn type="button" className="mt-2 bg-muted-foreground hover:bg-muted-foreground/90" onClick={() => setPanel(!panel)}>{panel ? 'Ocultar painel' : 'Ver painel'}</Btn>
       {panel && <AtivoPanel a={a} />}
       {open && <MovimentoForm a={a} kind={open} onDone={() => setOpen(null)} />}
-      <EditBox what="ativo" canEdit={owner}
+      <EditBox what="ativo" canEdit={owner} confirmText={`Excluir ${a.name}? Os aportes e resgates dele serão apagados do extrato e o saldo das contas volta ao que era antes.`}
         fields={[{ k: 'name', label: 'Nome do ativo', v: a.name }, ...(VARIAVEL.includes(a.kind) ? [] : [
           { k: 'rate_type', label: 'Rentabilidade', v: a.rate_type ?? 'cdi_pct', options: [['cdi_pct', '% do CDI'], ['fixed', 'Prefixada a.a.']] as [string, string][] },
           { k: 'rate', label: 'Taxa (%)', v: a.rate_bp ? fromBp(a.rate_bp) : '' },

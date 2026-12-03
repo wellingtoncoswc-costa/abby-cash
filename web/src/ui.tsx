@@ -14,7 +14,6 @@ const MSG: Record<string, string> = {
   budget_not_found: 'Teto não definido.',
   family_space_exists: 'Você já tem um espaço familiar.',
   not_found: 'Não encontrado.',
-  investment_has_history: 'Este ativo tem aportes e não pode ser excluído.',
   invalid_code: 'Código inválido.',
   totp_already_enabled: 'O 2FA já está ativo.',
   invalid_amount: 'Valor inválido.',
@@ -154,7 +153,7 @@ export const br = (d: string) => d.split('-').reverse().join('/')
 
 type EF = { k: string; label: string; v: string; type?: string; options?: [string, string][] }
 /** Editar/excluir inline: campos em texto; o chamador converte em `save`. */
-export function EditBox({ fields, save, remove, what, canEdit = true, startOpen = false }: { fields: EF[]; save: (v: Record<string, string>) => Promise<unknown>; remove: () => Promise<unknown>; what: string; canEdit?: boolean; startOpen?: boolean }) {
+export function EditBox({ fields, save, remove, what, canEdit = true, startOpen = false, confirmText }: { fields: EF[]; save: (v: Record<string, string>) => Promise<unknown>; remove: () => Promise<unknown>; what: string; canEdit?: boolean; startOpen?: boolean; confirmText?: string }) {
   const [open, setOpen] = useState(startOpen)
   const [v, setV] = useState(() => Object.fromEntries(fields.map((f) => [f.k, f.v])))
   const sv = useSend(() => save(v), () => setOpen(false))
@@ -171,7 +170,7 @@ export function EditBox({ fields, save, remove, what, canEdit = true, startOpen 
       <div className="flex gap-2">
         <Btn type="submit" disabled={sv.isPending}>Salvar alterações</Btn>
         <Btn type="button" className="bg-muted-foreground hover:bg-muted-foreground/90" onClick={() => setOpen(false)}>Cancelar</Btn>
-        <Btn type="button" className="bg-destructive hover:bg-destructive/90" disabled={del.isPending} onClick={() => { if (confirm(`Excluir ${what}?`)) del.mutate() }}>Excluir</Btn>
+        <Btn type="button" className="bg-destructive hover:bg-destructive/90" disabled={del.isPending} onClick={() => { if (confirm(confirmText ?? `Excluir ${what}?`)) del.mutate() }}>Excluir</Btn>
       </div>
     </form>
   )

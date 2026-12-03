@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.accounts.access import use_account
+from app.domain.attachments import delete_unreferenced, remove_files
 from app.domain.audit import audit
 from app.domain.errors import DomainError
 from app.domain.investments.models import Investment, InvestmentMovement, PriceQuote
@@ -75,6 +76,34 @@ async def update_investment(
           {"space_id": str(inv.space_id), "fields": sorted(fields)})  # fmt: skip
     await session.commit()
     return inv
+
+
+async def delete_investment(session: AsyncSession, *, actor_id: UUID, investment_id: UUID) -> int:
+    """Só o dono. Apaga o ativo, as movimentações e as transferências que elas geraram (o saldo
+    das contas volta ao que era antes dos aportes e resgates). Devolve quantas movimentações."""
+    inv = await visible_investment(session, actor_id, investment_id, lock=True)
+    await require_owner(session, actor_id, inv.space_id)
+    movs = await movements(session, inv.id)
+    tx_ids = [m.transaction_id for m in movs]
+    txs = (
+        list(await session.scalars(select(Transaction).where(Transaction.id.in_(tx_ids))))
+        if tx_ids
+        else []
+    )
+    attachment_ids = {t.attachment_id for t in txs if t.attachment_id is not None}
+    for m in movs:
+        await session.delete(m)
+    await session.flush()  # a movimentação aponta para o lançamento: sai primeiro
+    for t in txs:
+        await session.delete(t)
+    await session.delete(inv)
+    await session.flush()
+    audit(session, actor_id, "investment.delete", "investment", inv.id,
+          {"space_id": str(inv.space_id), "movements": len(movs)})  # fmt: skip
+    paths = await delete_unreferenced(session, attachment_ids)
+    await session.commit()
+    remove_files(paths)
+    return len(movs)
 
 
 async def movements(session: AsyncSession, investment_id: UUID) -> list[InvestmentMovement]:

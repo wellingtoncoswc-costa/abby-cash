@@ -32,8 +32,13 @@ async def test_investment_flow_over_http(client, session, monkeypatch):
         json={"account_id": str(acc.id), "quantity": "11", "occurred_on": "2026-01-15"},
     )  # fmt: skip
     assert over.status_code == 422 and over.json() == {"detail": "insufficient_position"}
-    nope = await client.delete(f"/investments/{inv['id']}", headers=h)
-    assert nope.status_code == 422 and nope.json() == {"detail": "investment_has_history"}
+    gone = await client.delete(f"/investments/{inv['id']}", headers=h)  # com aportes: apaga tudo
+    assert gone.status_code == 204
+    assert (await client.get(f"/accounts/{acc.id}", headers=h)).json()["balance_cents"] == 100_000
+    d = (await client.get(f"/spaces/{sp}/investments/dashboard", headers=h)).json()
+    assert d["assets"] == [] and d["contributed_cents"] == 0
+    txs = (await client.get(f"/spaces/{sp}/transactions", headers=h)).json()
+    assert [t for t in txs if "Petrobras" in (t["description"] or "")] == []
 
 
 async def test_validation_and_access(client, session):
@@ -112,3 +117,33 @@ async def test_edit_and_delete_investment(client, session, monkeypatch):
     assert (await client.delete(url, headers=auth(b))).status_code in (403, 404)
     assert (await client.delete(url, headers=h)).status_code == 204  # sem aportes: pode excluir
     assert (await client.patch(url, headers=h, json={"name": "x"})).status_code == 404
+
+
+async def test_delete_investment_with_buy_and_redeem_restores_balance(client, session):
+    from sqlalchemy import func, select
+
+    from app.domain.investments.models import InvestmentMovement
+    from app.domain.transactions.models import Transaction
+
+    a = await make_user(session, "a@x.com")
+    h, sp = auth(a), str(a.default_space_id)
+    acc = await make_account(session, a.default_space_id, initial=100_000)
+    cdb = (await client.post(
+        f"/spaces/{sp}/investments", headers=h,
+        json={"kind": "cdb", "name": "CDB X", "rate_type": "cdi_pct", "rate_bp": 11_000},
+    )).json()  # fmt: skip
+    mv = {"account_id": str(acc.id), "occurred_on": "2026-01-15"}
+    buy = await client.post(
+        f"/investments/{cdb['id']}/buys", headers=h, json=mv | {"amount_cents": 30_000}
+    )
+    red = await client.post(
+        f"/investments/{cdb['id']}/redeems", headers=h, json=mv | {"amount_cents": 5_000}
+    )
+    assert buy.status_code == 201 and red.status_code == 201
+    bal = (await client.get(f"/accounts/{acc.id}", headers=h)).json()["balance_cents"]
+    assert bal == 100_000 - 30_000 + 5_000
+    assert (await client.delete(f"/investments/{cdb['id']}", headers=h)).status_code == 204
+    bal = (await client.get(f"/accounts/{acc.id}", headers=h)).json()["balance_cents"]
+    assert bal == 100_000  # aporte e resgate saíram do extrato
+    for model in (Transaction, InvestmentMovement):
+        assert await session.scalar(select(func.count()).select_from(model)) == 0

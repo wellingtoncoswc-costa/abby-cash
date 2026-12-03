@@ -5,16 +5,12 @@ from uuid import UUID
 
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
-from sqlalchemy import exists, select
 
 from app.api.deps import CurrentUser, Session
 from app.api.schemas import Cents, InvestmentPanelOut
 from app.core.dates import local_today
 from app.core.serialize import row
-from app.domain.errors import DomainError
 from app.domain.investments import service as svc
-from app.domain.investments.models import InvestmentMovement
-from app.domain.spaces.access import require_owner
 
 MIN_DATE, MAX_DATE = date(2000, 1, 1), date(2100, 12, 31)
 router = APIRouter(tags=["investments"])
@@ -131,9 +127,4 @@ async def patch(
 
 @router.delete("/investments/{investment_id}", status_code=204)
 async def delete(investment_id: UUID, user: CurrentUser, session: Session) -> None:
-    inv = await svc.visible_investment(session, user.id, investment_id, lock=True)
-    await require_owner(session, user.id, inv.space_id)
-    if await session.scalar(select(exists().where(InvestmentMovement.investment_id == inv.id))):
-        raise DomainError("investment_has_history")
-    await session.delete(inv)
-    await session.commit()
+    await svc.delete_investment(session, actor_id=user.id, investment_id=investment_id)
