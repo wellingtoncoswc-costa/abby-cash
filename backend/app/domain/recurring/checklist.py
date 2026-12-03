@@ -4,15 +4,18 @@ from datetime import date
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.audit import audit
 from app.domain.errors import DomainError
+from app.domain.loans.models import Loan
+from app.domain.loans.service import list_installments
 from app.domain.recurring.models import RecurringCheck, RecurringItem
 from app.domain.recurring.service import occurrences, visible_item
 from app.domain.spaces.access import require_member
+from app.domain.transactions.models import Transaction
 
 
 @dataclass(frozen=True)
@@ -80,10 +83,65 @@ async def checklist(
                 "paid_amount_cents": c.paid_amount_cents if c else None,
                 "paid_on": c.paid_on if c else None,
                 "status": "paid" if c else "overdue" if d < today else "pending",
+                "kind": "item", "bill_id": None, "loan_kind": None,
             })  # fmt: skip
+    await _add_loan_installments(session, out["expense"], space_id, start, end, today)
     for sec in out.values():
         sec["items"].sort(key=lambda r: (r["due_on"], r["description"].lower()))
     return {"month": start, **out}
+
+
+async def _add_loan_installments(
+    session: AsyncSession,
+    sec: dict[str, Any],
+    space_id: UUID,
+    start: date,
+    end: date,
+    today: date,
+) -> None:
+    """Parcelas de financiamento/consórcio do mês entram sozinhas (inclusive as ainda não
+    geradas). Pagam pelo fluxo de sempre (conta de origem + lançamento); aqui só aparecem."""
+    loans = await session.scalars(
+        select(Loan).where(Loan.space_id == space_id, Loan.canceled_at.is_(None))
+    )
+    due = [
+        (loan, inst)
+        for loan in loans
+        for inst in await list_installments(session, loan)
+        if start <= inst.due_on <= end
+    ]
+    bill_ids = [i.bill_id for _, i in due if i.bill_id is not None]
+    paid: dict[UUID, tuple[int, date]] = {}
+    if bill_ids:
+        rows = await session.execute(
+            select(
+                Transaction.bill_id, func.sum(Transaction.amount_cents),
+                func.max(Transaction.occurred_on),
+            )
+            .where(Transaction.bill_id.in_(bill_ids))
+            .group_by(Transaction.bill_id)
+        )  # fmt: skip
+        paid = {bid: (int(total), on) for bid, total, on in rows.all() if bid is not None}
+    tot = sec["totals"]
+    for loan, inst in due:
+        got, on = paid.get(inst.bill_id, (0, None)) if inst.bill_id else (0, None)
+        if inst.state == "paid_history":
+            got = inst.amount_cents  # baixa histórica: paga antes do cadastro, sem lançamento
+        done = inst.state != "open"
+        tot["expected_cents"] += inst.amount_cents
+        tot["count"] += 1
+        tot["paid_cents"] += got
+        tot["remaining_cents"] += max(0, inst.amount_cents - got)
+        tot["paid_count"] += done
+        sec["items"].append({
+            "item_id": None,
+            "description": f"{loan.name} ({inst.number}/{loan.installments_total})",
+            "category_id": loan.category_id, "due_on": inst.due_on,
+            "amount_cents": inst.amount_cents, "paid_amount_cents": got or None, "paid_on": on,
+            "status": "paid" if done else "overdue" if inst.due_on < today else "pending",
+            "kind": "loan", "bill_id": inst.bill_id, "loan_kind": loan.kind,
+        })  # fmt: skip
+    sec["items"].sort(key=lambda r: (r["due_on"], r["description"].lower()))
 
 
 async def check_item(

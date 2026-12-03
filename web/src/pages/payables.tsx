@@ -3,6 +3,7 @@ import { api } from '../api/client'
 import type { Checklist, ChecklistRow, ChecklistSection } from '../api/types'
 import { formatBRL, parseBRL } from '../lib/money'
 import { useSpace } from '../space'
+import { PayForm } from './billing'
 import { Btn, Card, EditBox, Err, Field, Modal, PlusButton, br, centsText, today, useCategories, useGet, useIsOwner, useSend } from '../ui'
 
 type Kind = 'expense' | 'income'
@@ -39,7 +40,36 @@ function Summary({ sec, kind }: { sec: ChecklistSection; kind: Kind }) {
   )
 }
 
+const LOAN_KIND: Record<string, string> = { financing: 'Financiamento', consortium: 'Consórcio' }
+
+/** Parcela de financiamento/consórcio: entra sozinha; paga com conta de origem (gera lançamento). */
+function LoanRow({ r }: { r: ChecklistRow }) {
+  const [open, setOpen] = useState(false)
+  const paid = r.status === 'paid'
+  return (
+    <li className="py-2">
+      <div className="flex items-center gap-3">
+        <span className="w-5 text-center" aria-hidden>{paid ? '✓' : ''}</span>
+        <span className={`flex-1 ${paid ? 'text-muted-foreground' : ''}`}>
+          {r.description} <span className="rounded bg-muted px-1 text-xs">{LOAN_KIND[r.loan_kind ?? ''] ?? 'Parcela'}</span><br />
+          <small className={r.status === 'overdue' ? 'text-destructive' : ''}>
+            {r.status === 'overdue' ? 'Atrasada · ' : ''}vence {br(r.due_on)}{paid && r.paid_on ? ` · paga em ${br(r.paid_on)}` : ''}{!paid && !r.bill_id ? ' · ainda não liberada' : ''}
+          </small>
+        </span>
+        <span className="tabular-nums">{formatBRL(paid && r.paid_amount_cents != null ? r.paid_amount_cents : r.amount_cents)}</span>
+      </div>
+      {!paid && r.bill_id && (open
+        ? <PayForm path={`/bills/${r.bill_id}/payments`} defaultCents={r.amount_cents} />
+        : <button type="button" className="mt-1 ml-8 underline" onClick={() => setOpen(true)}>Pagar</button>)}
+    </li>
+  )
+}
+
 function Row({ r, kind, spaceId, owner }: { r: ChecklistRow; kind: Kind; spaceId: string; owner: boolean }) {
+  return r.kind === 'loan' ? <LoanRow r={r} /> : <ItemRow r={r} kind={kind} spaceId={spaceId} owner={owner} />
+}
+
+function ItemRow({ r, kind, spaceId, owner }: { r: ChecklistRow; kind: Kind; spaceId: string; owner: boolean }) {
   const [open, setOpen] = useState(false)
   const [amt, setAmt] = useState(centsText(r.amount_cents))
   const [on, setOn] = useState(today())
@@ -141,7 +171,7 @@ export function Payables() {
       {sec && <Summary sec={sec} kind={kind} />}
       <Card>
         {!sec ? <p>Carregando…</p> : sec.items.length === 0 ? <p>{w.empty}</p> : (
-          <ul className="divide-y divide-border">{sec.items.map((r) => <Row key={`${r.item_id}${r.due_on}`} r={r} kind={kind} spaceId={spaceId} owner={owner} />)}</ul>
+          <ul className="divide-y divide-border">{sec.items.map((r) => <Row key={`${r.kind}-${r.item_id ?? r.bill_id ?? r.description}-${r.due_on}`} r={r} kind={kind} spaceId={spaceId} owner={owner} />)}</ul>
         )}
         <Err e={data.error} />
       </Card>

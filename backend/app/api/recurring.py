@@ -63,7 +63,7 @@ class RecurringOut(BaseModel):
 
 
 class ChecklistRowOut(BaseModel):
-    item_id: UUID
+    item_id: UUID | None  # None nas parcelas de financiamento/consórcio (kind="loan")
     description: str
     category_id: UUID | None
     due_on: date
@@ -71,6 +71,9 @@ class ChecklistRowOut(BaseModel):
     paid_amount_cents: int | None
     paid_on: date | None
     status: Literal["pending", "paid", "overdue"]
+    kind: Literal["item", "loan"]
+    bill_id: UUID | None  # parcela já gerada: paga por POST /bills/{id}/payments
+    loan_kind: str | None  # financing | consortium
 
 
 class ChecklistTotalsOut(BaseModel):

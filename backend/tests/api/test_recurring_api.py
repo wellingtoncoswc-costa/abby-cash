@@ -59,6 +59,7 @@ async def test_checklist_and_checks_over_http(client, session):
     row = r.json()["expense"]["items"][0]
     assert row["due_on"] == "2026-12-10" and row["status"] in ("pending", "overdue")
     assert r.json()["expense"]["totals"]["remaining_cents"] == 12_000
+    assert (row["kind"], row["bill_id"], row["loan_kind"]) == ("item", None, None)
     chk = f"/spaces/{sp}/recurring/{iid}/checks/2026-12-10"
     put = await client.put(chk, headers=h, json={})
     assert put.status_code == 200 and put.json()["paid_amount_cents"] == 12_000
@@ -80,3 +81,22 @@ async def test_checklist_and_checks_over_http(client, session):
     other = auth(b)  # estranho não vê nem marca
     assert (await client.get(url, headers=other)).status_code in (403, 404)
     assert (await client.put(chk, headers=other, json={})).status_code in (403, 404)
+
+
+async def test_checklist_lists_loan_installments_over_http(client, session):
+    a = await make_user(session, "a@x.com")
+    h, sp = auth(a), str(a.default_space_id)
+    loan = await client.post(
+        f"/spaces/{sp}/loans", headers=h,
+        json={"kind": "consortium", "name": "Moto", "installment_cents": 50_000,
+              "installments_total": 10, "first_due_on": "2026-12-15"},
+    )  # fmt: skip
+    assert loan.status_code == 201
+    r = await client.get(f"/spaces/{sp}/recurring/checklist?month=2026-12", headers=h)
+    (parcela,) = r.json()["expense"]["items"]
+    assert (parcela["kind"], parcela["description"], parcela["loan_kind"]) == (
+        "loan", "Moto (1/10)", "consortium"
+    )  # fmt: skip
+    assert parcela["item_id"] is None and parcela["bill_id"] is not None
+    assert parcela["amount_cents"] == 50_000 and isinstance(parcela["amount_cents"], int)
+    assert r.json()["expense"]["totals"]["expected_cents"] == 50_000

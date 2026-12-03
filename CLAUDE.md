@@ -35,7 +35,7 @@ Prod: `docker compose --env-file .env -f infra/docker-compose.prod.yml up -d` (o
 - Funções de domínio recebem `session` primeiro e sempre passam por `require_member`/`use_account`/`use_card`; erros viram `DomainError` (422) ou 404/403.
 - Teto: compra no cartão conta pelo mês de **vencimento** da fatura; pagamento de fatura e aporte de meta são transferências e não contam.
 - Pagamento de fatura ou de parcela de empréstimo exige conta de origem e gera lançamento; extrato compartilhado agrega itens de outros espaços em `private_total_cents`.
-- Contas a pagar/receber: `GET /spaces/{id}/recurring/checklist?month=YYYY-MM`, `PUT|DELETE /spaces/{id}/recurring/{item}/checks/{due_on}`; início obrigatório, término opcional, sem regra = ocorrência única; lembretes (09:00), resumo semanal, chat ("paguei X") e "próximos 30 dias" leem `pending_occurrences()`.
+- Contas a pagar/receber: `GET /spaces/{id}/recurring/checklist?month=YYYY-MM`, `PUT|DELETE /spaces/{id}/recurring/{item}/checks/{due_on}`; início obrigatório, término opcional, sem regra = ocorrência única; as parcelas de financiamento/consórcio do mês entram sozinhas na aba A pagar (`kind="loan"`, só leitura; pagam por `POST /bills/{id}/payments` com conta de origem); lembretes (09:00), resumo semanal, chat ("paguei X") e "próximos 30 dias" leem `pending_occurrences()`.
 - Migrações: `bash backend/scripts/migrate_check.sh` (upgrade head + alembic check em banco descartável).
 
 ## Assistente no chat (M3)

@@ -24,12 +24,12 @@ export function Dashboard() {
   const prevTxs = useGet<Tx[]>(`/spaces/${spaceId}/transactions?start=${monthKey(ant)}-01&end=${monthKey(ant)}-${new Date(y, m - 1, 0).getDate()}&limit=500`)
   const checklist = useGet<Checklist>(`/spaces/${spaceId}/recurring/checklist?month=${month}`)
   const dueBills = useGet<Bill[]>(`/spaces/${spaceId}/bills?start=${month}-01&end=${month}-${last}`)
-  // próximas contas do mês: itens do checklist + faturas abertas e parcelas de financiamento
+  // próximas contas do mês: checklist (inclui parcelas de financiamento/consórcio) + faturas abertas
   const bills = {
     data: checklist.data && dueBills.data
       ? [
-          ...checklist.data.expense.items.filter((r) => r.status !== 'paid').map((r) => ({ key: `${r.item_id}${r.due_on}`, description: r.description, due_on: r.due_on, amount_cents: r.amount_cents, partial: false })),
-          ...dueBills.data.filter((x) => x.status !== 'paid' && x.amount_cents > 0).map((x) => ({ key: x.id, description: x.description, due_on: x.due_on, amount_cents: x.amount_cents, partial: x.status === 'partial' })),
+          ...checklist.data.expense.items.filter((r) => r.status !== 'paid').map((r) => ({ key: `${r.kind}-${r.item_id ?? r.bill_id ?? r.description}-${r.due_on}`, description: r.description, due_on: r.due_on, amount_cents: r.amount_cents, partial: false })),
+          ...dueBills.data.filter((x) => x.kind === 'invoice' && x.status !== 'paid' && x.amount_cents > 0).map((x) => ({ key: x.id, description: x.description, due_on: x.due_on, amount_cents: x.amount_cents, partial: x.status === 'partial' })),
         ]
       : undefined,
   }

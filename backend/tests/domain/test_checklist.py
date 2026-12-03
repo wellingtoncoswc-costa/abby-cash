@@ -139,3 +139,55 @@ async def test_pending_occurrences_skips_checked_and_filters_type(session):
         session, [a.default_space_id], date(2026, 11, 1), date(2026, 12, 31)
     )
     assert [(o.description, o.due_on) for o in got] == [("Luz", date(2026, 12, 10))]
+
+
+async def _loan(session, user, **kw):
+    from app.domain.loans.service import create_loan
+
+    base = dict(
+        actor_id=user.id, space_id=user.default_space_id, kind="financing", name="Carro",
+        installment_cents=80_000, installments_total=12, first_due_on=date(2026, 12, 10),
+    )  # fmt: skip
+    return await create_loan(session, **{**base, **kw})
+
+
+async def test_loan_installments_appear_in_the_month_automatically(session):
+    from app.domain.payments import pay_bill
+
+    a = await make_user(session, "a@x.com")
+    acc = await make_account(session, a.default_space_id, initial=500_000)
+    await _item(session, a)  # Luz (item comum) segue convivendo com a parcela
+    loan = await _loan(session, a)
+    out = await _month(session, a)  # dezembro: 1ª parcela, já gerada
+    rows = {r["description"]: r for r in out["expense"]["items"]}
+    p = rows["Carro (1/12)"]
+    assert (p["kind"], p["item_id"], p["loan_kind"]) == ("loan", None, "financing")
+    assert (p["due_on"], p["amount_cents"], p["status"]) == (date(2026, 12, 10), 80_000, "pending")
+    assert p["bill_id"] is not None and rows["Luz"]["kind"] == "item"
+    assert out["expense"]["totals"]["expected_cents"] == 92_000  # 12.000 + 80.000
+    # mês futuro além das parcelas já geradas: aparece calculada, sem bill_id
+    jul = (await _month(session, a, month=date(2027, 7, 1)))["expense"]["items"]
+    assert [(r["description"], r["bill_id"]) for r in jul if r["kind"] == "loan"] == [
+        ("Carro (8/12)", None)
+    ]  # fmt: skip
+    # paga a 1ª pelo fluxo de sempre: gera lançamento e a linha vira paga
+    await pay_bill(
+        session, actor_id=a.id, bill_id=p["bill_id"], account_id=acc.id, paid_on=date(2026, 12, 3)
+    )  # fmt: skip
+    out = await _month(session, a)
+    paid = next(r for r in out["expense"]["items"] if r["kind"] == "loan")
+    assert (paid["status"], paid["paid_amount_cents"]) == ("paid", 80_000)
+    assert out["expense"]["totals"]["paid_cents"] == 80_000
+    assert out["expense"]["totals"]["paid_count"] == 1 and out["expense"]["totals"]["count"] == 2
+    assert out["income"]["items"] == []  # parcela é só despesa
+    assert loan.id is not None
+
+
+async def test_loan_installments_skip_canceled_and_other_spaces(session):
+    from app.domain.loans.service import cancel_loan
+
+    a, b = await make_user(session, "a@x.com"), await make_user(session, "b@x.com")
+    mine = await _loan(session, a, name="Cancelado")
+    await _loan(session, b, name="Do outro")
+    await cancel_loan(session, actor_id=a.id, loan_id=mine.id)
+    assert [r for r in (await _month(session, a))["expense"]["items"] if r["kind"] == "loan"] == []

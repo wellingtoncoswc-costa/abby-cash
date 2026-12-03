@@ -236,19 +236,32 @@ test('painel: próximas contas mostra faturas abertas e parcelas junto com o che
     { ...b, id: 'f4', kind: 'invoice', description: 'Fatura Vazia 11/2026', amount_cents: 0, due_on: '2026-12-09', status: 'open', invoice_id: 'i4' },
     { ...b, id: 'f5', kind: 'manual', description: 'Carro (3/48)', amount_cents: 80000, due_on: '2026-12-15', status: 'open', invoice_id: null, loan_id: 'l1', installment_number: 3 },
   ])
+  const original = routes[`/spaces/${SP}/recurring/checklist`]
+  routes[`/spaces/${SP}/recurring/checklist`] = () => J({
+    month: '2026-12-01',
+    expense: {
+      items: [
+        { item_id: 'r1', description: 'Aluguel', category_id: null, due_on: '2026-12-05', amount_cents: 150000, paid_amount_cents: null, paid_on: null, status: 'pending', kind: 'item', bill_id: null, loan_kind: null },
+        parcela({ description: 'Carro (3/48)', due_on: '2026-12-15', amount_cents: 80000, bill_id: 'l1b' }),
+      ],
+      totals: { expected_cents: 230000, paid_cents: 0, remaining_cents: 230000, count: 2, paid_count: 0 },
+    },
+    income: { items: [], totals: { expected_cents: 0, paid_cents: 0, remaining_cents: 0, count: 0, paid_count: 0 } },
+  })
   go('/')
   const box = within((await screen.findByRole('heading', { name: 'Próximas contas' })).closest('section')!)
   expect(await box.findByText(/Fatura Visa 11\/2026/)).toBeInTheDocument()
   expect(box.getByText('R$ 450,00')).toBeInTheDocument()
   expect(box.getByText(/Fatura Roxinho/)).toBeInTheDocument()
   expect(box.getByText(/parcial/)).toBeInTheDocument()
-  expect(box.getByText(/Carro \(3\/48\)/)).toBeInTheDocument()
+  expect(box.getAllByText(/Carro \(3\/48\)/)).toHaveLength(1) // vem do checklist; a parcela em /bills não duplica
   expect(box.getByText('Aluguel')).toBeInTheDocument() // item do checklist continua na lista
   expect(box.queryByText(/Fatura Paga/)).toBeNull()
   expect(box.queryByText(/Fatura Vazia/)).toBeNull()
   const urls = calls.map(([u]) => u).filter((u) => u.startsWith(`/spaces/${SP}/bills`))
   expect(urls[0]).toMatch(/start=\d{4}-\d{2}-01&end=\d{4}-\d{2}-\d{2}$/)
   routes[`/spaces/${SP}/bills`] = () => J([])
+  routes[`/spaces/${SP}/recurring/checklist`] = original
 })
 
 test('painel: meta batida ganha o selo', async () => {
@@ -592,6 +605,41 @@ test('contas a pagar: cadastro com início e término opcional, sem conta', asyn
   const body = JSON.parse(post[1].body as string)
   expect(body).toMatchObject({ type: 'expense', description: 'Internet', amount_cents: 9990, ends_on: null, rule: { kind: 'monthly' } })
   expect(body.account_id).toBeUndefined()
+})
+
+const parcela = (extra: Record<string, unknown>) => ({ item_id: null, category_id: null, paid_amount_cents: null, paid_on: null, status: 'pending', kind: 'loan', bill_id: null, loan_kind: 'financing', ...extra })
+
+test('contas a pagar: parcelas de financiamento e consórcio entram sozinhas e pagam com conta de origem', async () => {
+  const original = routes[`/spaces/${SP}/recurring/checklist`]
+  routes[`/spaces/${SP}/recurring/checklist`] = () => J({
+    month: '2026-12-01',
+    expense: {
+      items: [
+        parcela({ description: 'Carro (1/12)', due_on: '2026-12-10', amount_cents: 80000, bill_id: 'bl1' }),
+        parcela({ description: 'Moto (4/10)', due_on: '2026-12-15', amount_cents: 50000, loan_kind: 'consortium' }),
+        parcela({ description: 'Casa (2/360)', due_on: '2026-12-20', amount_cents: 90000, status: 'paid', paid_amount_cents: 90000, paid_on: '2026-12-02', bill_id: 'bl3' }),
+      ],
+      totals: { expected_cents: 220000, paid_cents: 90000, remaining_cents: 130000, count: 3, paid_count: 1 },
+    },
+    income: { items: [], totals: { expected_cents: 0, paid_cents: 0, remaining_cents: 0, count: 0, paid_count: 0 } },
+  })
+  routes['/bills/bl1/payments'] = () => J({ id: 'tx1' }, 201)
+  go('/contas')
+  expect(await screen.findByText('Carro (1/12)')).toBeInTheDocument()
+  expect(screen.getAllByText('Financiamento')).toHaveLength(2) // Carro e Casa
+  expect(screen.getByText('Consórcio')).toBeInTheDocument()
+  expect(screen.queryByRole('checkbox')).toBeNull() // parcela não se marca: paga pelo fluxo com conta
+  expect(screen.getAllByRole('button', { name: 'Pagar' })).toHaveLength(1) // só a já gerada e em aberto
+  expect(screen.getByText(/ainda não liberada/)).toBeInTheDocument() // Moto 4/10
+  expect(screen.getByText(/paga em 02\/12\/2026/)).toBeInTheDocument() // Casa
+  await userEvent.click(screen.getByRole('button', { name: 'Pagar' }))
+  const confirm = screen.getByRole('button', { name: 'Confirmar pagamento' })
+  expect(confirm).toBeDisabled() // conta de origem obrigatória
+  await userEvent.selectOptions(screen.getByLabelText('Pagar com a conta'), 'a1')
+  await userEvent.click(confirm)
+  const post = calls.find(([u, i]) => u === '/bills/bl1/payments' && i.method === 'POST')!
+  expect(JSON.parse(post[1].body as string).account_id).toBe('a1')
+  routes[`/spaces/${SP}/recurring/checklist`] = original
 })
 
 test('contas a receber: cadastro de receita única usa o tipo income', async () => {

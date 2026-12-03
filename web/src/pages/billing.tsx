@@ -6,7 +6,7 @@ import { useSpace } from '../space'
 import { AccountSelect, Btn, Card, CategorySelect, EditBox, Err, Field, br, centsText, today, useAccounts, useCatName, useGet, useIsOwner, useSend, Modal, PlusButton } from '../ui'
 
 /** Formulário de pagamento: conta de origem obrigatória; valor vazio = o que falta (só contas). */
-function PayForm({ path, defaultCents, requireAmount }: { path: string; defaultCents?: number; requireAmount?: boolean }) {
+export function PayForm({ path, defaultCents, requireAmount }: { path: string; defaultCents?: number; requireAmount?: boolean }) {
   const accounts = useAccounts()
   const [acc, setAcc] = useState('')
   const [amt, setAmt] = useState(defaultCents ? `${Math.floor(defaultCents / 100)},${String(defaultCents % 100).padStart(2, '0')}` : '')

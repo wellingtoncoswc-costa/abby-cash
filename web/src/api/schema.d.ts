@@ -828,7 +828,8 @@ export interface paths {
         delete: operations["delete_investments__investment_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Patch */
+        patch: operations["patch_investments__investment_id__patch"];
         trace?: never;
     };
     "/spaces/{space_id}/pockets": {
@@ -1881,11 +1882,8 @@ export interface components {
         };
         /** ChecklistRowOut */
         ChecklistRowOut: {
-            /**
-             * Item Id
-             * Format: uuid
-             */
-            item_id: string;
+            /** Item Id */
+            item_id: string | null;
             /** Description */
             description: string;
             /** Category Id */
@@ -1906,6 +1904,15 @@ export interface components {
              * @enum {string}
              */
             status: "pending" | "paid" | "overdue";
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "item" | "loan";
+            /** Bill Id */
+            bill_id: string | null;
+            /** Loan Kind */
+            loan_kind: string | null;
         };
         /** ChecklistSectionOut */
         ChecklistSectionOut: {
@@ -2218,6 +2225,17 @@ export interface components {
             movements: components["schemas"]["InvestmentMovementRowOut"][];
             /** Series */
             series: components["schemas"]["InvestmentSeriesPointOut"][];
+        };
+        /** InvestmentPatch */
+        InvestmentPatch: {
+            /** Name */
+            name?: string | null;
+            /** Rate Type */
+            rate_type?: ("cdi_pct" | "fixed") | null;
+            /** Rate Bp */
+            rate_bp?: number | null;
+            /** Maturity On */
+            maturity_on?: string | null;
         };
         /** InvestmentSeriesPointOut */
         InvestmentSeriesPointOut: {
@@ -5146,6 +5164,43 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_investments__investment_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                investment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvestmentPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvestmentOut"];
+                };
             };
             /** @description Validation Error */
             422: {
