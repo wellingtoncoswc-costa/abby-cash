@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createMemoryHistory } from '@tanstack/react-router'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { makeRouter } from '../router'
 
@@ -743,8 +743,8 @@ test('projeções: resumo, tabela mês a mês e fim dos financiamentos', async (
   go('/projecoes')
   expect(await screen.findByText(/Saldo atual: R\$ 10\.000,00/)).toBeInTheDocument()
   expect(screen.getByText(/Carro: termina em 10\/11\/2027/)).toBeInTheDocument()
-  expect(screen.getByRole('img', { name: /Receitas e despesas/ })).toBeInTheDocument()
-  expect(screen.getByRole('img', { name: /Saldo real e saldo projetado/ })).toBeInTheDocument()
+  expect(screen.getByRole('group', { name: /Receitas e despesas/ })).toBeInTheDocument()
+  expect(screen.getByRole('group', { name: /Saldo real e saldo projetado/ })).toBeInTheDocument()
   const tabela = within(screen.getByRole('table'))
   expect(tabela.getAllByText('R$ 5.300,00').length).toBe(2) // receitas com estimativa, 2 meses
   expect(screen.getByText(/Financiamentos e consórcios R\$ 1\.600,00/)).toBeInTheDocument()
@@ -759,6 +759,60 @@ test('projeções: esconder a estimativa muda os totais e o horizonte vai na API
   expect(screen.queryByText(/Variáveis \(estimado\)/)).toBeNull()
   await userEvent.selectOptions(screen.getByLabelText('Horizonte'), '6')
   await waitFor(() => expect(calls.some(([u]) => u === `/spaces/${SP}/projections?months=6`)).toBe(true))
+})
+
+test('projeções: passar o mouse numa barra mostra os valores do mês', async () => {
+  routes[`/spaces/${SP}/projections`] = () => J(PROJECOES)
+  go('/projecoes')
+  await screen.findByText(/Saldo atual/)
+  expect(screen.queryByRole('tooltip')).toBeNull()
+  await userEvent.hover(screen.getByLabelText(/^nov\/26 \(projetado\): receitas/))
+  const tip = within(await screen.findByRole('tooltip'))
+  expect(tip.getByText('nov/26 (projetado)')).toBeInTheDocument()
+  expect(tip.getByText('R$ 5.300,00')).toBeInTheDocument() // receitas com a estimativa
+  expect(tip.getByText('R$ 800,00')).toBeInTheDocument() // financiamentos
+  expect(tip.getByText('R$ 3.300,00')).toBeInTheDocument() // despesas somadas
+  expect(tip.getByText('R$ 2.000,00')).toBeInTheDocument() // resultado
+  await userEvent.unhover(screen.getByLabelText(/^nov\/26 \(projetado\): receitas/))
+  expect(screen.queryByRole('tooltip')).toBeNull()
+})
+
+test('projeções: o mês real mostra receitas, despesas e resultado', async () => {
+  routes[`/spaces/${SP}/projections`] = () => J(PROJECOES)
+  go('/projecoes')
+  await screen.findByText(/Saldo atual/)
+  await userEvent.hover(screen.getByLabelText(/^jan\/26 \(real\): receitas/))
+  const tip = within(await screen.findByRole('tooltip'))
+  expect(tip.getByText('R$ 4.000,00')).toBeInTheDocument()
+  expect(tip.getByText('R$ 3.000,00')).toBeInTheDocument()
+  expect(tip.getByText('R$ 1.000,00')).toBeInTheDocument()
+})
+
+test('projeções: passar o mouse na linha do saldo mostra o saldo daquele mês', async () => {
+  routes[`/spaces/${SP}/projections`] = () => J(PROJECOES)
+  go('/projecoes')
+  await screen.findByText(/Saldo atual/)
+  await userEvent.hover(screen.getByLabelText(/^nov\/26 \(projetado\): saldo/))
+  const tip = within(await screen.findByRole('tooltip'))
+  expect(tip.getByText('R$ 12.000,00')).toBeInTheDocument() // projetado
+  expect(tip.getByText('R$ 12.300,00')).toBeInTheDocument() // só compromissos
+  await userEvent.hover(screen.getByLabelText(/^jan\/26 \(real\): saldo/))
+  expect(within(await screen.findByRole('tooltip')).getByText('R$ 9.000,00')).toBeInTheDocument()
+})
+
+test('projeções: rosca mostra valor e percentual do trecho, e o foco por teclado também', async () => {
+  routes[`/spaces/${SP}/projections`] = () => J(PROJECOES)
+  go('/projecoes')
+  await screen.findByText(/Saldo atual/)
+  const trecho = screen.getByLabelText(/^Financiamentos e consórcios: R\$ 1\.600,00/)
+  await userEvent.hover(trecho)
+  const tip = within(await screen.findByRole('tooltip'))
+  expect(tip.getByText('R$ 1.600,00')).toBeInTheDocument()
+  expect(tip.getByText('24%')).toBeInTheDocument()
+  await userEvent.unhover(trecho)
+  expect(screen.queryByRole('tooltip')).toBeNull()
+  act(() => screen.getByLabelText(/^dez\/26 \(projetado\): receitas/).focus())
+  expect(await screen.findByRole('tooltip')).toBeInTheDocument() // mesmo conteúdo no foco
 })
 
 test('/fixos antigo redireciona para Contas a pagar', async () => {
