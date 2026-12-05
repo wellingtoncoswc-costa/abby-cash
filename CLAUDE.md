@@ -26,7 +26,7 @@ Prod: `docker compose --env-file .env -f infra/docker-compose.prod.yml up -d` (o
 - Alertas de teto em **80%, 100% e acima de 100%**, uma vez por limiar/escopo/mês.
 - Lembretes de conta: **1 dia antes e no dia**, às **09:00** no fuso do usuário (configurável), aviso de atraso no dia seguinte.
 - Cadastro **somente por convite**.
-- Pagamentos (conta a pagar e fatura) **sempre têm conta de origem** (`checking`/`savings`/`wallet`) e geram lançamento.
+- Pagamentos de **fatura** e de **parcela de financiamento/consórcio** sempre têm conta de origem (`checking`/`savings`/`wallet`) e geram lançamento. **Contas a pagar/receber** são um checklist mensal (`recurring_items` + `recurring_checks`): ao pagar o sistema **pergunta de onde saiu** (conta ou cartão; receita só conta, "onde entrou") e cria o lançamento (despesa na conta, compra na fatura do cartão, receita); desmarcar ou apagar o lançamento reabre a conta.
 - Modelo de IA via env `AI_MODEL` (padrão `gpt-4.1`, provedor OpenAI); STT via env `STT_MODEL` (padrão `small`).
 - Não alterar nem derrubar o `abby-chat` no servidor compartilhado.
 - Commits pequenos, mensagens em inglês no formato Conventional Commits.
@@ -34,7 +34,8 @@ Prod: `docker compose --env-file .env -f infra/docker-compose.prod.yml up -d` (o
 ## Domínio financeiro (M2)
 - Funções de domínio recebem `session` primeiro e sempre passam por `require_member`/`use_account`/`use_card`; erros viram `DomainError` (422) ou 404/403.
 - Teto: compra no cartão conta pelo mês de **vencimento** da fatura; pagamento de fatura e aporte de meta são transferências e não contam.
-- Pagamento (conta ou fatura) exige conta de origem e gera lançamento; extrato compartilhado agrega itens de outros espaços em `private_total_cents`.
+- Pagamento de fatura ou de parcela de empréstimo exige conta de origem e gera lançamento; extrato compartilhado agrega itens de outros espaços em `private_total_cents`.
+- Contas a pagar/receber: `GET /spaces/{id}/recurring/checklist?month=YYYY-MM`, `PUT|DELETE /spaces/{id}/recurring/{item}/checks/{due_on}` (PUT exige `account_id` ou `card_id`); início obrigatório, término opcional, sem regra = ocorrência única; as parcelas de financiamento/consórcio do mês entram sozinhas na aba A pagar (`kind="loan"`, só leitura; pagam por `POST /bills/{id}/payments` com conta de origem); lembretes (09:00), resumo semanal, chat ("paguei X") e "próximos 30 dias" leem `pending_occurrences()`.
 - Migrações: `bash backend/scripts/migrate_check.sh` (upgrade head + alembic check em banco descartável).
 
 ## Assistente no chat (M3)

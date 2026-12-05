@@ -4,19 +4,17 @@ from sqlalchemy import select
 
 from app.domain.accounts.models import Account
 from app.domain.bills.models import Bill
-from app.domain.bills.service import create_bill
 from app.domain.cards.service import register_card_purchase
 from app.domain.transactions.models import Transaction
 from app.jobs.bills import send_bill_reminders
 from tests.assistant.fakes import intent
-from tests.factories import TS, make_account, make_card
+from tests.factories import TS, make_account, make_bill, make_card
 
 
 async def mk(session, ana, name: str, day: int = 30, cents: int = 10_000) -> Bill:
-    return await create_bill(
-        session, actor_id=ana.user.id, space_id=ana.user.default_space_id, description=name,
-        amount_cents=cents, due_on=date(2026, 11, day),
-    )  # fmt: skip
+    return await make_bill(
+        session, ana.user, description=name, amount_cents=cents, due_on=date(2026, 11, day)
+    )
 
 
 async def test_paguei_after_reminder(ana, session, parser):

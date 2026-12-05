@@ -7,12 +7,14 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.dates import local_today
 from app.domain.accounts.models import Account
 from app.domain.audit import audit
 from app.domain.bills.models import Bill
 from app.domain.categories.defaults import DEFAULT_EXPENSE, DEFAULT_INCOME
 from app.domain.categories.models import Category
 from app.domain.errors import DomainError
+from app.domain.recurring.models import RecurringItem
 from app.domain.spaces.access import require_member
 from app.domain.spaces.models import Space, SpaceInvite, SpaceMember
 from app.domain.users.models import User
@@ -32,7 +34,9 @@ async def provision_user(session: AsyncSession, user: User) -> None:
     space = Space(type="personal", name="Pessoal", owner_id=user.id)
     session.add(space)
     await session.flush()
-    wallet = Account(space_id=space.id, type="wallet", name="Carteira")
+    wallet = Account(
+        space_id=space.id, type="wallet", name="Carteira", opened_on=local_today(user.tz)
+    )
     session.add(wallet)
     _seed_categories(session, space.id)
     await session.flush()
@@ -131,6 +135,11 @@ async def _drop_member(session: AsyncSession, space_id: UUID, user_id: UUID) -> 
     await session.execute(
         update(Bill)
         .where(Bill.space_id == space_id, Bill.responsible_user_id == user_id)
+        .values(responsible_user_id=None)
+    )
+    await session.execute(
+        update(RecurringItem)
+        .where(RecurringItem.space_id == space_id, RecurringItem.responsible_user_id == user_id)
         .values(responsible_user_id=None)
     )
     await session.execute(

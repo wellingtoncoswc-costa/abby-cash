@@ -7,10 +7,9 @@ from sqlalchemy import select
 from app.assistant.replies import NOT_UNDERSTOOD
 from app.assistant.state import set_state
 from app.assistant.turn import Draft
-from app.domain.bills.service import create_bill
 from app.domain.transactions.models import Transaction
 from tests.assistant.fakes import expense, intent
-from tests.factories import TS, make_account, make_family
+from tests.factories import TS, make_account, make_bill, make_family
 
 
 async def all_txs(session) -> list[Transaction]:
@@ -58,10 +57,9 @@ async def test_low_confidence_launch_asks_first(ana, parser, session):
 
 
 async def test_one_open_bill_that_is_not_mentioned_is_confirmed_first(ana, parser, session):
-    await create_bill(
-        session, actor_id=ana.user.id, space_id=ana.user.default_space_id,
-        description="Aluguel", amount_cents=300_000, due_on=date(2026, 11, 30),
-    )  # fmt: skip
+    await make_bill(
+        session, ana.user, description="Aluguel", amount_cents=300_000, due_on=date(2026, 11, 30)
+    )
     parser.add(intent("pagar_conta", description="luz"))
     assert await ana.say("paguei a luz") == "Pagar Aluguel R$ 3.000,00? Responda sim ou não"
     assert await all_txs(session) == []

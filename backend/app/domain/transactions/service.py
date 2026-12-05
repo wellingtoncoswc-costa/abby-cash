@@ -6,7 +6,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.accounts.access import use_account
@@ -14,6 +14,7 @@ from app.domain.accounts.models import Account
 from app.domain.attachments import delete_unreferenced, remove_files
 from app.domain.audit import audit
 from app.domain.errors import DomainError
+from app.domain.recurring.models import RecurringCheck
 from app.domain.spaces.access import require_member
 from app.domain.transactions.models import Transaction
 from app.domain.transactions.rules import check_common, signed
@@ -65,8 +66,10 @@ async def create_transaction(
         from app.domain.pockets.service import account_pockets_cents  # evita import circular
 
         await session.refresh(source, with_for_update=True)  # serializa saídas da mesma conta
-        if (pockets := await account_pockets_cents(session, account_id)) > 0 and (
-            amount_cents > await account_balance(session, account_id) - pockets
+        if (
+            not (source.opened_on and occurred_on < source.opened_on)  # histórico não mexe no saldo
+            and (pockets := await account_pockets_cents(session, account_id)) > 0
+            and amount_cents > await account_balance(session, account_id) - pockets
         ):  # só com dinheiro em caixinhas; sem elas o saldo pode ficar negativo
             raise HTTPException(status_code=409, detail="insufficient_available")
     elif counter_account_id is not None:
@@ -98,9 +101,10 @@ async def account_balance(session: AsyncSession, account_id: UUID) -> int:
         raise DomainError("account_not_found")
     rows = await session.scalars(
         select(Transaction).where(
-            or_(Transaction.account_id == account_id, Transaction.counter_account_id == account_id)
+            or_(Transaction.account_id == account_id, Transaction.counter_account_id == account_id),
+            *([Transaction.occurred_on >= acc.opened_on] if acc.opened_on else []),
         )
-    )
+    )  # antes da abertura da conta o lançamento já está dentro do saldo inicial
     # ponytail: soma em Python; usar SUM(CASE ...) no SQL se passar de ~10k lançamentos
     return acc.initial_balance_cents + sum(signed(t, account_id) for t in rows)
 
@@ -217,17 +221,21 @@ async def update_transaction(
     session: AsyncSession, *, actor_id: UUID, tx_id: UUID, amount_cents: int | None = None,
     description: str | None = None, merchant: str | None = None,
     category_id: UUID | None = None, occurred_on: date | None = None,
+    installment_amount: bool = False,
 ) -> Transaction:  # fmt: skip
     """Corrige um lançamento (None = não muda). Só despesa/receita: pagamentos e aportes têm
-    fluxo próprio (só podem ser apagados). Parcelado: só categoria/descrição/estabelecimento,
-    no grupo todo."""
+    fluxo próprio (só podem ser apagados). Parcelado: categoria/descrição/estabelecimento valem
+    para o grupo todo; o valor só muda com `installment_amount=True` (web) e vale só para a parcela
+    editada; a data não muda."""
     from app.domain.cards.models import Invoice
     from app.domain.cards.service import sync_invoice_bill
 
     tx, group = await _target(session, actor_id, tx_id)
     if tx.type == "transfer" or tx.bill_id is not None or tx.goal_id is not None:
         raise DomainError("not_editable")
-    if tx.installment_group_id is not None and (amount_cents is not None or occurred_on):
+    if tx.installment_group_id is not None and (
+        occurred_on or (amount_cents is not None and not installment_amount)
+    ):
         raise DomainError("installment_group_not_editable")
     if tx.card_id is not None and occurred_on is not None:
         raise DomainError("card_date_not_editable")  # mudaria a fatura: apague e lance de novo
@@ -239,7 +247,7 @@ async def update_transaction(
     )  # fmt: skip
     before = {"amount_cents": tx.amount_cents, "category_id": str(tx.category_id)}
     for t in group:
-        if amount_cents is not None:
+        if amount_cents is not None and t.id == tx.id:  # só esta parcela
             t.amount_cents = amount_cents
         if description is not None:
             t.description = description
@@ -282,6 +290,9 @@ async def delete_transaction(
     for goal_id in goal_ids:
         await session.get(Goal, goal_id, with_for_update=True)  # serializa com retiradas
     attachment_ids = {t.attachment_id for t in victims if t.attachment_id is not None}
+    await session.execute(  # conta a pagar paga por este lançamento: volta a ficar em aberto
+        delete(RecurringCheck).where(RecurringCheck.transaction_id.in_([t.id for t in victims]))
+    )
     for t in victims:
         await session.delete(t)
     await session.flush()

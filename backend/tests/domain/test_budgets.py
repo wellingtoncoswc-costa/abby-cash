@@ -3,7 +3,6 @@ from datetime import date
 import pytest
 from fastapi import HTTPException
 
-from app.domain.bills.service import create_bill
 from app.domain.budgets.service import (
     BudgetAlert,
     evaluate_thresholds,
@@ -16,7 +15,14 @@ from app.domain.errors import DomainError
 from app.domain.goals.service import contribute, create_goal, withdraw
 from app.domain.payments import pay_bill, pay_invoice
 from app.domain.transactions.service import create_transaction
-from tests.factories import category_id, make_account, make_card, make_family, make_user
+from tests.factories import (
+    category_id,
+    make_account,
+    make_bill,
+    make_card,
+    make_family,
+    make_user,
+)
 
 NOV, DEC, JAN = date(2026, 11, 1), date(2026, 12, 1), date(2027, 1, 1)
 
@@ -70,10 +76,7 @@ async def test_bill_payment_counts_on_payment_date(session):
     a = await make_user(session, "a@x.com")
     sp = a.default_space_id
     acc = await make_account(session, sp, initial=100_000)
-    bill = await create_bill(
-        session, actor_id=a.id, space_id=sp, description="Luz", amount_cents=9_000,
-        due_on=date(2026, 11, 28),
-    )  # fmt: skip
+    bill = await make_bill(session, a, amount_cents=9_000, due_on=date(2026, 11, 28))
     await pay_bill(
         session, actor_id=a.id, bill_id=bill.id, account_id=acc.id, paid_on=date(2026, 12, 2)
     )  # fmt: skip

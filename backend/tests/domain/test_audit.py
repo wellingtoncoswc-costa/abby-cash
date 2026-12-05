@@ -4,13 +4,12 @@ from sqlalchemy import select
 
 from app.domain.accounts.service import create_account, set_default_account
 from app.domain.audit import AuditLog, audit
-from app.domain.bills.service import create_bill
 from app.domain.budgets.service import set_budget
 from app.domain.cards.service import register_card_purchase
 from app.domain.goals.service import contribute, create_goal, withdraw
 from app.domain.payments import pay_bill, pay_invoice
 from app.domain.transactions.service import create_transaction
-from tests.factories import make_card, make_user
+from tests.factories import make_bill, make_card, make_user
 
 D = date(2026, 11, 10)
 
@@ -39,9 +38,7 @@ async def test_services_write_audit_rows(session):
     (buy,) = await register_card_purchase(
         session, actor_id=a.id, space_id=sp, card_id=card.id, amount_cents=5_000, occurred_on=D
     )  # fmt: skip
-    bill = await create_bill(
-        session, actor_id=a.id, space_id=sp, description="Luz", amount_cents=2_000, due_on=D
-    )  # fmt: skip
+    bill = await make_bill(session, a, amount_cents=2_000, due_on=D)
     await pay_bill(session, actor_id=a.id, bill_id=bill.id, account_id=acc.id, paid_on=D)
     await pay_invoice(
         session, actor_id=a.id, invoice_id=buy.invoice_id, account_id=acc.id, paid_on=D,
@@ -59,7 +56,7 @@ async def test_services_write_audit_rows(session):
     )  # fmt: skip
     rows = (await session.scalars(select(AuditLog).where(AuditLog.actor_id == a.id))).all()
     assert {r.action for r in rows} >= {
-        "account.create", "transaction.create", "card.create", "card.purchase", "bill.create",
+        "account.create", "transaction.create", "card.create", "card.purchase", "loan.create",
         "bill.pay", "invoice.pay", "budget.set", "goal.create", "goal.contribute",
         "goal.withdraw",
     }  # fmt: skip

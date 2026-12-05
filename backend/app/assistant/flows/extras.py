@@ -9,8 +9,8 @@ from app.assistant.resolve import resolve_hint
 from app.assistant.turn import Draft, Turn
 from app.core.money import format_brl
 from app.core.text import fold
-from app.domain.bills.service import create_bill
 from app.domain.goals.service import contribute, goal_progress
+from app.domain.recurring.service import create_item
 
 
 async def nova_conta(t: Turn, p: ParsedIntent, space_id: UUID) -> str:
@@ -21,14 +21,14 @@ async def nova_conta(t: Turn, p: ParsedIntent, space_id: UUID) -> str:
         )
     ctx = await t.context(space_id)
     category_id = await resolve_category(t, ctx, p, space_id, "expense")
-    bill = await create_bill(
-        t.session, actor_id=t.user_id, space_id=space_id, amount_cents=p.amount_cents,
-        description=(p.description or p.merchant or "Conta")[:200], due_on=p.occurred_on,
-        category_id=category_id,
+    item = await create_item(
+        t.session, actor_id=t.user_id, space_id=space_id, type="expense",
+        description=(p.description or p.merchant or "Conta")[:200], amount_cents=p.amount_cents,
+        starts_on=p.occurred_on, category_id=category_id,
     )  # fmt: skip
     return (
-        f"📌 Anotei: {bill.description} · {format_brl(bill.amount_cents)} · "
-        f"vence {bill.due_on:%d/%m}\nQuando pagar, é só mandar 'paguei'."
+        f"📌 Anotei: {item.description} · {format_brl(item.amount_cents)} · "
+        f"vence {item.starts_on:%d/%m}\nQuando pagar, é só mandar 'paguei'."
     )
 
 

@@ -127,7 +127,7 @@ async def test_create_admin_is_provisioned(session):
 async def test_leaving_clears_responsible_and_foreign_default_account(session):
     from datetime import date
 
-    from app.domain.bills.service import create_bill
+    from app.domain.recurring.service import create_item
     from app.domain.spaces.service import leave_space
     from tests.factories import make_account
 
@@ -135,9 +135,9 @@ async def test_leaving_clears_responsible_and_foreign_default_account(session):
     fam = await create_family_space(session, owner_id=a.id, name="Casa")
     inv = await create_space_invite(session, space_id=fam.id, created_by=a.id)
     await accept_space_invite(session, token=inv.token, user_id=b.id)
-    bill = await create_bill(
-        session, actor_id=a.id, space_id=fam.id, description="Luz", amount_cents=100,
-        due_on=date(2026, 12, 1), responsible_user_id=b.id,
+    bill = await create_item(
+        session, actor_id=a.id, space_id=fam.id, type="expense", description="Luz",
+        amount_cents=100, starts_on=date(2026, 12, 1), responsible_user_id=b.id,
     )  # fmt: skip
     fam_acc = await make_account(session, fam.id)
     mine = await session.get(SpaceMember, (b.default_space_id, b.id))

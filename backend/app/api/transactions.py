@@ -83,8 +83,9 @@ async def patch(
     tx_id: UUID, body: TransactionPatch, user: CurrentUser, session: Session
 ) -> dict[str, Any]:
     tx = await update_transaction(
-        session, actor_id=user.id, tx_id=tx_id, **body.model_dump(exclude_unset=True)
-    )
+        session, actor_id=user.id, tx_id=tx_id, installment_amount=True,
+        **body.model_dump(exclude_unset=True),
+    )  # fmt: skip
     return row(tx)
 
 
